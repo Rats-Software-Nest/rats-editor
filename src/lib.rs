@@ -1,0 +1,12 @@
+//! Opções de lançamento e inicialização de `rte`.
+
+#![forbid(unsafe_code)]
+
+pub mod app;
+pub mod cli;
+pub mod config;
+pub mod error;
+pub mod frontend;
+pub mod keymap;
+pub mod modes;
+pub mod workspace;

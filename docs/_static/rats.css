@@ -1,0 +1,40 @@
+:root {
+    color-scheme: dark;
+    --rats-background: #28211c;
+    --rats-surface: #322a24;
+    --rats-border: #50443a;
+    --rats-text: #ebdbb2;
+    --rats-focus: #d79921;
+    --rats-link: #83a598;
+}
+
+body, div.body {
+    background: var(--rats-background);
+    color: var(--rats-text);
+    font-family: "Monaspice Xe Nerd Font Mono", ui-monospace, monospace;
+}
+
+div.body h1, div.body h2, div.body h3,
+div.sphinxsidebar h3, div.sphinxsidebar h4,
+div.sphinxsidebar, div.footer {
+    color: var(--rats-text);
+}
+
+a, div.sphinxsidebar a, div.footer a {
+    color: var(--rats-link);
+}
+
+a:focus-visible, input:focus-visible {
+    outline: 2px solid var(--rats-focus);
+    outline-offset: 2px;
+}
+
+div.highlight, div.highlight pre, code, table.docutils th, input {
+    background: var(--rats-surface);
+    border-color: var(--rats-border);
+    color: var(--rats-text);
+}
+
+div.highlight pre span {
+    color: inherit;
+}

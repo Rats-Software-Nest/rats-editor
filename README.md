@@ -1,2 +1,24 @@
 # rats-editor
-rats text and code editor
+
+Editor nativo de texto e código do ecossistema rats. O executável é `rte`.
+
+A Fase A entrega a fundação em Rust e a seleção de oito modos de interface, dois
+frontends e cinco perfis de edição. Abrir e editar arquivos depende da implementação
+dos frontends. O CLI sinaliza essa indisponibilidade quando recebe um pedido válido
+de lançamento.
+
+## Compilar e consultar o CLI
+
+Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
+
+```sh
+cargo build --locked --jobs 5
+cargo run --locked --jobs 5 -- --help
+cargo run --locked --jobs 5 -- --version
+```
+
+- [Guia de utilização](docs/guide/usage.md)
+- [Arquitetura da Fase A](docs/architecture/foundation.md)
+- [Desenvolvimento e documentação](docs/development/contributing.md)
+- [Referência e diagnóstico](docs/reference/cli.md)
+- [Histórico de alterações](CHANGELOG.md)

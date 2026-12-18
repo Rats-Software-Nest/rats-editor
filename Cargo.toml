@@ -1,0 +1,14 @@
+[package]
+name = "rats-editor"
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.92"
+description = "Editor nativo de texto e código do ecossistema rats"
+repository = "https://github.com/Rats-Software-Nest/rats-editor"
+readme = "README.md"
+categories = ["text-editors"]
+publish = false
+
+[[bin]]
+name = "rte"
+path = "src/main.rs"
