@@ -14,9 +14,8 @@
 
 - Em comandos Cargo que compilam código, use pelo menos cinco jobs quando o ambiente comportar essa concorrência, por exemplo, `cargo build --jobs 5`. Preserve valores maiores já configurados e reduza a concorrência se houver limite de recursos ou falha associada ao paralelismo.
 
-## Escopo do rats-editor
+## Orientações do rats-editor
 
-- Preserve a independência entre modo de interface, frontend e perfil de edição.
-- Use versões estáveis das bibliotecas compartilhadas, provenientes da `main` ou de tags, após validar seus contratos.
-- Valide Sphinx, MyST e Rustdoc com o código. Publique releases da `main` após promoção aprovada.
-- Espelhe os Markdown e a estrutura de diretórios do projeto no Drive. Registre as funcionalidades disponíveis com base no comportamento validado.
+- Consulte o [AGENTS.md do ecossistema](../../../AGENTS.md) para a política vigente de dependências, releases e documentação. Audite as bibliotecas compartilhadas antes de incluí-las.
+- Preserve os oito modos aprovados, com apresentação e mapas de teclas independentes. Consulte a [filosofia de modos](../../../documentacao/filosofia-de-modos.md) e o [plano aprovado](plano-implementacao-independente.md).
+- Descreva o estado do editor com base nas funcionalidades verificadas.
