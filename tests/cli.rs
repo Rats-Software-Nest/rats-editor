@@ -151,7 +151,7 @@ fn help_and_version_aliases_select_information_without_launching() {
 fn initializes_default_state_without_opening_a_target() {
     let base = std::env::temp_dir();
     let logging = LoggingPolicy::resolve(Some(&base), None).unwrap();
-    let app = Application::new(launch(&[]), Preferences::default(), logging);
+    let mut app = Application::new(launch(&[]), Preferences::default(), logging);
 
     assert_eq!(app.preferences.mode, Mode::Minimal);
     assert_eq!(app.preferences.presentation, Presentation::Tui);
@@ -172,7 +172,7 @@ fn explicit_options_override_only_the_corresponding_preference() {
         keymap: Keymap::Emacs,
     };
     let logging = LoggingPolicy::resolve(Some(&std::env::temp_dir()), None).unwrap();
-    let app = Application::new(launch(&["-b", "missing/path"]), defaults, logging);
+    let mut app = Application::new(launch(&["-b", "missing/path"]), defaults, logging);
 
     assert_eq!(app.preferences.mode, Mode::Debug);
     assert_eq!(app.preferences.presentation, Presentation::Gui);

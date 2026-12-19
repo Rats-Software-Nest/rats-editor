@@ -1,8 +1,43 @@
+//! Estado da aplicação: identificação, ciclo de vida, documentos e sessão.
+
+mod document;
+mod ids;
+mod session;
+mod state;
+
+pub use document::{DocumentState, LoadFailure, LoadState};
+pub use ids::{DocumentId, SessionId};
+pub use session::SessionSnapshot;
+pub use state::{
+    Confirmation, ConfirmationToken, Decision, DestructiveAction, EditorState, Lifecycle, Request,
+};
+
 use crate::{
     cli::LaunchOptions,
     config::{LoggingPolicy, Preferences},
     error::InitializationError,
     workspace::Workspace,
+};
+
+/// Identificação da aplicação no ecossistema (B.01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity {
+    /// Nome do projeto e do pacote.
+    pub name: &'static str,
+    /// Nome do executável.
+    pub executable: &'static str,
+    /// Versão declarada no manifesto.
+    pub version: &'static str,
+    /// Segmento usado nos diretórios `rats/<aplicação>` de estado e configuração.
+    pub directory: &'static str,
+}
+
+/// Identificação de `rte`.
+pub const IDENTITY: Identity = Identity {
+    name: env!("CARGO_PKG_NAME"),
+    executable: "rte",
+    version: env!("CARGO_PKG_VERSION"),
+    directory: "rats-editor",
 };
 
 /// Estado obtido antes de inicializar o frontend.
@@ -11,12 +46,25 @@ pub struct Application {
     pub preferences: Preferences,
     pub workspace: Workspace,
     pub logging: LoggingPolicy,
+    pub state: EditorState,
 }
 
 impl Application {
     pub fn new(options: LaunchOptions, defaults: Preferences, logging: LoggingPolicy) -> Self {
+        Self::with_session(options, defaults, logging, SessionId::generate())
+    }
+
+    /// Variante de [`Application::new`] com sessão escolhida pelo chamador.
+    pub fn with_session(
+        options: LaunchOptions,
+        defaults: Preferences,
+        logging: LoggingPolicy,
+        session: SessionId,
+    ) -> Self {
+        let preferences = defaults.resolve(&options);
         Self {
-            preferences: defaults.resolve(&options),
+            state: EditorState::new(session, preferences.mode),
+            preferences,
             workspace: Workspace {
                 target: options.path,
             },
@@ -24,7 +72,17 @@ impl Application {
         }
     }
 
-    pub fn start(self) -> Result<(), InitializationError> {
-        self.preferences.presentation.initialize()
+    /// Inicializa o frontend e só então passa o estado a `Running` (B.02).
+    ///
+    /// Se o frontend falhar, o estado é encerrado sem confirmação, pois nada
+    /// pôde ser editado.
+    pub fn start(&mut self) -> Result<(), InitializationError> {
+        if let Err(error) = self.preferences.presentation.initialize() {
+            self.state
+                .abort_startup()
+                .map_err(InitializationError::State)?;
+            return Err(error);
+        }
+        self.state.start().map_err(InitializationError::State)
     }
 }

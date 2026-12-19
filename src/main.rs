@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use rats_editor::{
-    app::Application,
+    app::{Application, IDENTITY},
     cli::{self, Action},
     config::{LoggingPolicy, Preferences},
     error::AppError,
@@ -29,12 +29,11 @@ fn main() -> ExitCode {
 fn execute(action: Action, output: &mut impl Write) -> Result<(), AppError> {
     match action {
         Action::Help => writeln!(output, "{}", cli::HELP),
-        Action::Version => writeln!(output, "rte {}", env!("CARGO_PKG_VERSION")),
+        Action::Version => writeln!(output, "{} {}", IDENTITY.executable, IDENTITY.version),
         Action::Launch(options) => {
             let logging = LoggingPolicy::from_environment().map_err(AppError::Configuration)?;
-            return Application::new(options, Preferences::default(), logging)
-                .start()
-                .map_err(AppError::Initialization);
+            let mut app = Application::new(options, Preferences::default(), logging);
+            return app.start().map_err(AppError::Initialization);
         }
     }
     .and_then(|()| output.flush())

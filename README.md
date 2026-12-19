@@ -7,6 +7,11 @@ frontends e cinco perfis de edição. Abrir e editar arquivos depende da impleme
 dos frontends. O CLI sinaliza essa indisponibilidade quando recebe um pedido válido
 de lançamento.
 
+A Frente B acrescenta o estado central em memória: ciclo de vida, documentos
+abertos e ativo, alterações não salvas, confirmação antes de descartar trabalho,
+falhas de carregamento com nova tentativa e snapshot da sessão. Esse estado ainda
+não está ligado a leitura de arquivos nem a um frontend.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
@@ -19,6 +24,7 @@ cargo run --locked --jobs 5 -- --version
 
 - [Guia de utilização](docs/guide/usage.md)
 - [Arquitetura da Fase A](docs/architecture/foundation.md)
+- [Estado da aplicação](docs/architecture/application-state.md)
 - [Desenvolvimento e documentação](docs/development/contributing.md)
 - [Referência e diagnóstico](docs/reference/cli.md)
 - [Histórico de alterações](CHANGELOG.md)

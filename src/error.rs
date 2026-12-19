@@ -1,4 +1,4 @@
-use crate::frontend::Presentation;
+use crate::{app::DocumentId, frontend::Presentation};
 use std::{error::Error, fmt, io};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,6 +48,7 @@ impl Error for ConfigurationError {}
 #[derive(Debug, PartialEq, Eq)]
 pub enum InitializationError {
     FrontendUnavailable(Presentation),
+    State(StateError),
 }
 
 impl fmt::Display for InitializationError {
@@ -60,11 +61,60 @@ impl fmt::Display for InitializationError {
                 };
                 write!(f, "o frontend {name} ainda não está disponível")
             }
+            Self::State(error) => write!(f, "estado da aplicação: {error}"),
         }
     }
 }
 
-impl Error for InitializationError {}
+impl Error for InitializationError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::FrontendUnavailable(_) => None,
+            Self::State(error) => Some(error),
+        }
+    }
+}
+
+/// Transição recusada pelo estado central. O estado permanece inalterado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateError {
+    /// A aplicação já foi encerrada.
+    Closed,
+    /// A inicialização já foi concluída.
+    AlreadyRunning,
+    UnknownDocument(DocumentId),
+    /// A mudança de carregamento não parte do estado exigido.
+    InvalidLoadTransition(DocumentId),
+    /// O documento ainda não foi carregado ou falhou.
+    DocumentNotReady(DocumentId),
+    /// O salvamento informa uma revisão que ainda não existe.
+    FutureRevision(DocumentId),
+    /// Não há confirmação pendente com esse token.
+    NoPendingConfirmation,
+    /// Os documentos afetados mudaram depois do pedido de confirmação.
+    StaleConfirmation,
+}
+
+impl fmt::Display for StateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Closed => f.write_str("a aplicação já foi encerrada"),
+            Self::AlreadyRunning => f.write_str("a inicialização já foi concluída"),
+            Self::UnknownDocument(id) => write!(f, "{id} não está aberto"),
+            Self::InvalidLoadTransition(id) => {
+                write!(f, "transição de carregamento inválida para {id}")
+            }
+            Self::DocumentNotReady(id) => write!(f, "{id} ainda não está pronto"),
+            Self::FutureRevision(id) => write!(f, "revisão inexistente informada para {id}"),
+            Self::NoPendingConfirmation => f.write_str("não há confirmação pendente"),
+            Self::StaleConfirmation => {
+                f.write_str("os documentos mudaram desde o pedido de confirmação")
+            }
+        }
+    }
+}
+
+impl Error for StateError {}
 
 /// Categorias retornadas pelo bootstrap do executável.
 #[derive(Debug)]
