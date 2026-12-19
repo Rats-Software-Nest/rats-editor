@@ -2,7 +2,8 @@
 
 `rte` é o ponto de entrada do editor nativo de texto e código do ecossistema rats.
 Nesta versão de desenvolvimento, o CLI analisa os argumentos e inicializa o estado com
-o modo de interface, o frontend e o perfil de edição selecionados.
+o modo de interface, o frontend e o perfil de edição selecionados. O estado central
+modela ciclo de vida, documentos abertos, alterações não salvas e confirmações.
 
 ```{toctree}
 :maxdepth: 2
@@ -10,6 +11,7 @@ o modo de interface, o frontend e o perfil de edição selecionados.
 guide/usage
 reference/cli
 architecture/foundation
+architecture/application-state
 development/contributing
 changelog
 fundacao-rust

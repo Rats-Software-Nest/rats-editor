@@ -6,3 +6,7 @@
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.
 - Resolução do destino de logs, testes do executável e validação automatizada de Rustdoc e Sphinx.
+- Frente B: identificação da aplicação, ciclo de vida, IDs de sessão e documentos, documentos
+  abertos e ativo, alterações não salvas por revisão, pedidos de fechamento e encerramento com
+  confirmação destrutiva protegida contra diálogos desatualizados, carregamento com falha e nova
+  tentativa, e snapshot do estado persistente.

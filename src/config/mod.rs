@@ -1,6 +1,6 @@
 use crate::{
-    cli::LaunchOptions, error::ConfigurationError, frontend::Presentation, keymap::Keymap,
-    modes::Mode,
+    app::IDENTITY, cli::LaunchOptions, error::ConfigurationError, frontend::Presentation,
+    keymap::Keymap, modes::Mode,
 };
 use std::{
     env,
@@ -62,7 +62,7 @@ impl LoggingPolicy {
             .ok_or(ConfigurationError::StateDirectoryUnavailable)?;
 
         Ok(Self {
-            directory: base.join("rats").join("rats-editor").join("logs"),
+            directory: base.join("rats").join(IDENTITY.directory).join("logs"),
         })
     }
 }
