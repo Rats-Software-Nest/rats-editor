@@ -89,7 +89,7 @@ com `rats-config`.
 
 ## Limites desta frente
 
-- A alternância de modo pertence à Frente C; o estado guarda apenas o modo corrente.
+- A alternância de modo está descrita em [Modos de interface](modes.md).
 - Os eventos de transição ainda não são registrados em log: a coleta depende do
   `rats-logging`.
 - Recuperação de conteúdo após falha do processo (arquivos de recuperação) não faz

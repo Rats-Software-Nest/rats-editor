@@ -10,3 +10,6 @@
   abertos e ativo, alterações não salvas por revisão, pedidos de fechamento e encerramento com
   confirmação destrutiva protegida contra diálogos desatualizados, carregamento com falha e nova
   tentativa, e snapshot do estado persistente.
+- Frente C: registro dos oito modos com IDs estáveis, capacidades e regiões visíveis por modo,
+  troca de modo sem perder documentos nem confirmações, ajustes de visibilidade guardados por
+  modo e restaurados pelo snapshot, e região de avisos críticos que nenhum modo oculta.
