@@ -43,9 +43,12 @@ pub const IDENTITY: Identity = Identity {
 /// Estado obtido antes de inicializar o frontend.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Application {
+    /// Seleção de lançamento. `preferences.mode` é o modo inicial e não
+    /// acompanha trocas posteriores: o modo corrente é `state.mode()`.
     pub preferences: Preferences,
     pub workspace: Workspace,
     pub logging: LoggingPolicy,
+    /// Estado central; fonte do modo corrente após a inicialização.
     pub state: EditorState,
 }
 
@@ -55,6 +58,11 @@ impl Application {
     }
 
     /// Variante de [`Application::new`] com sessão escolhida pelo chamador.
+    ///
+    /// Ainda não há snapshot salvo para restaurar: o estado começa no modo já
+    /// resolvido em `preferences`. Quando a persistência existir, a restauração
+    /// deve chamar [`EditorState::restore`] com `options.mode` sem resolver, para
+    /// que o modo salvo vença o padrão e perca apenas para o CLI.
     pub fn with_session(
         options: LaunchOptions,
         defaults: Preferences,

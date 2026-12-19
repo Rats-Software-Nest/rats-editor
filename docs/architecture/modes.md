@@ -66,9 +66,14 @@ informação crítica.
 
 ## Estado inicial
 
-O modo inicial segue a precedência já definida: argumento do CLI, depois o snapshot
-da sessão, depois o padrão minimalista. Cada modo começa com sua visibilidade padrão
-e sem ajustes.
+Hoje o editor não carrega snapshot salvo, então o modo inicial é o do CLI ou o
+padrão minimalista. `EditorState::restore` já aplica a precedência completa
+(argumento do CLI, depois snapshot, depois minimalista) quando recebe o modo do CLI
+ainda sem resolver; a integração com `rats-config` deve chamá-lo assim. Cada modo
+começa com sua visibilidade padrão e sem ajustes.
+
+`Application.preferences.mode` guarda o modo de lançamento e não muda com as trocas.
+O modo corrente é sempre `Application.state.mode()`.
 
 ## Alternância e preservação de contexto
 
