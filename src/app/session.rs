@@ -1,13 +1,14 @@
-//! Separação entre estado persistente e temporário (B.11).
+//! Separação entre estado persistente e temporário (B.11) e contrato de
+//! restauração dos modos (C.10).
 
 use super::{ids::SessionId, state::EditorState};
-use crate::modes::Mode;
+use crate::modes::{LayoutOverride, Mode};
 use std::path::PathBuf;
 
 /// Parte do estado que pode sobreviver ao encerramento.
 ///
-/// Contém apenas o modo, os caminhos dos documentos com origem em arquivo e a
-/// posição do ativo entre eles. Ficam de fora, por serem temporários: ciclo de
+/// Contém apenas o modo, os ajustes de visibilidade de cada modo, os caminhos
+/// dos documentos com origem em arquivo e a posição do ativo entre eles. Ficam de fora, por serem temporários: ciclo de
 /// vida, identificadores de sessão e de documentos, revisões, alterações não
 /// salvas, falhas de carregamento, confirmações pendentes e documentos sem nome.
 ///
@@ -19,6 +20,8 @@ pub struct SessionSnapshot {
     pub documents: Vec<PathBuf>,
     /// Índice em `documents` do documento ativo.
     pub active: Option<usize>,
+    /// Regiões que o usuário mostrou ou ocultou, por modo.
+    pub layouts: Vec<LayoutOverride>,
 }
 
 impl EditorState {
@@ -26,6 +29,7 @@ impl EditorState {
     pub fn snapshot(&self) -> SessionSnapshot {
         let mut snapshot = SessionSnapshot {
             mode: Some(self.mode()),
+            layouts: self.modes().overrides(),
             ..SessionSnapshot::default()
         };
         for document in self.documents() {
@@ -43,11 +47,18 @@ impl EditorState {
     ///
     /// Cada caminho volta como documento em `Loading`, com identificador novo e
     /// sem alterações. O modo do snapshot vale apenas se `mode` for `None`, de
-    /// modo que uma seleção explícita no lançamento tenha precedência. Um índice
-    /// de ativo fora do intervalo é ignorado.
+    /// modo que uma seleção explícita no lançamento tenha precedência. Os ajustes
+    /// de visibilidade de todos os modos são restaurados mesmo nesse caso. Um
+    /// índice de ativo fora do intervalo e um ajuste que oculte região bloqueada
+    /// são ignorados.
     pub fn restore(session: SessionId, mode: Option<Mode>, snapshot: SessionSnapshot) -> Self {
         let mode = mode.or(snapshot.mode).unwrap_or(Mode::Minimal);
         let mut state = Self::new(session, mode);
+        for layout in snapshot.layouts {
+            state
+                .modes_mut()
+                .set_visible(layout.mode, layout.region, layout.visible);
+        }
         let ids: Vec<_> = snapshot
             .documents
             .into_iter()

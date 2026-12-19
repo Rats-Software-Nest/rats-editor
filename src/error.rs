@@ -1,4 +1,4 @@
-use crate::{app::DocumentId, frontend::Presentation};
+use crate::{app::DocumentId, frontend::Presentation, modes::Region};
 use std::{error::Error, fmt, io};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +93,8 @@ pub enum StateError {
     NoPendingConfirmation,
     /// Os documentos afetados mudaram depois do pedido de confirmação.
     StaleConfirmation,
+    /// A região não pode ser ocultada.
+    RegionLocked(Region),
 }
 
 impl fmt::Display for StateError {
@@ -109,6 +111,9 @@ impl fmt::Display for StateError {
             Self::NoPendingConfirmation => f.write_str("não há confirmação pendente"),
             Self::StaleConfirmation => {
                 f.write_str("os documentos mudaram desde o pedido de confirmação")
+            }
+            Self::RegionLocked(region) => {
+                write!(f, "a região {} não pode ser ocultada", region.id())
             }
         }
     }

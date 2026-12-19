@@ -1,10 +1,13 @@
-//! Estado central da aplicação (B.02, B.03, B.06, B.08 e B.09).
+//! Estado central da aplicação (B.02, B.03, B.06, B.08, B.09 e C.06).
 
 use super::{
     document::{DocumentState, LoadFailure, LoadState},
     ids::{DocumentId, DocumentIds, SessionId},
 };
-use crate::{error::StateError, modes::Mode};
+use crate::{
+    error::StateError,
+    modes::{Mode, ModeState, ModeSwitch, Region},
+};
 use std::path::PathBuf;
 
 /// Ciclo de vida da aplicação.
@@ -73,7 +76,7 @@ struct Pending {
 pub struct EditorState {
     session: SessionId,
     lifecycle: Lifecycle,
-    mode: Mode,
+    modes: ModeState,
     documents: Vec<DocumentState>,
     active: Option<DocumentId>,
     ids: DocumentIds,
@@ -87,7 +90,7 @@ impl EditorState {
         Self {
             session,
             lifecycle: Lifecycle::Starting,
-            mode,
+            modes: ModeState::new(mode),
             documents: Vec::new(),
             active: None,
             ids: DocumentIds::default(),
@@ -104,9 +107,46 @@ impl EditorState {
         self.lifecycle
     }
 
-    /// Modo de interface corrente. A alternância pertence à frente de modos.
+    /// Modo de interface corrente.
     pub fn mode(&self) -> Mode {
-        self.mode
+        self.modes.current()
+    }
+
+    /// Modo corrente e ajustes de visibilidade de cada modo.
+    pub fn modes(&self) -> &ModeState {
+        &self.modes
+    }
+
+    /// Troca o modo sem reiniciar (C.06).
+    ///
+    /// Documentos, documento ativo, revisões, carregamentos e a confirmação
+    /// pendente permanecem como estavam (C.07). Trocar para o modo corrente não
+    /// muda nada. A troca não autoriza nem inicia ferramentas.
+    pub fn switch_mode(&mut self, mode: Mode) -> Result<ModeSwitch, StateError> {
+        self.ensure_open()?;
+        let switch = ModeSwitch::new(self.modes.current(), mode);
+        self.modes.set_current(mode);
+        Ok(switch)
+    }
+
+    /// Mostra ou oculta uma região no modo corrente. O ajuste fica guardado
+    /// para esse modo e volta quando o usuário retornar a ele.
+    pub fn set_region_visible(&mut self, region: Region, visible: bool) -> Result<(), StateError> {
+        self.ensure_open()?;
+        let mode = self.modes.current();
+        if self.modes.set_visible(mode, region, visible) {
+            Ok(())
+        } else {
+            Err(StateError::RegionLocked(region))
+        }
+    }
+
+    /// Restaura a visibilidade padrão do modo corrente.
+    pub fn reset_layout(&mut self) -> Result<(), StateError> {
+        self.ensure_open()?;
+        let mode = self.modes.current();
+        self.modes.reset(mode);
+        Ok(())
     }
 
     /// Documentos abertos, na ordem de abertura.
@@ -385,5 +425,9 @@ impl EditorState {
 
     pub(crate) fn set_active_restored(&mut self, id: Option<DocumentId>) {
         self.active = id;
+    }
+
+    pub(crate) fn modes_mut(&mut self) -> &mut ModeState {
+        &mut self.modes
     }
 }

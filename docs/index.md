@@ -12,6 +12,7 @@ guide/usage
 reference/cli
 architecture/foundation
 architecture/application-state
+architecture/modes
 development/contributing
 changelog
 fundacao-rust
