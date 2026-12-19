@@ -476,3 +476,80 @@ fn errors_explain_without_leaking_paths() {
     );
     assert!(!error.to_string().contains("segredo"));
 }
+
+#[test]
+fn retry_without_argument_finds_the_failed_document() {
+    let (registry, mut state) = running();
+    let failed = opened(run(
+        &registry,
+        &mut state,
+        Invocation::new(ids::OPEN_DOCUMENT).with(Argument::Path("x.md".into())),
+    ));
+    state
+        .finish_loading(failed, Err(LoadFailure::NotFound))
+        .unwrap();
+    let _active = opened(run(
+        &registry,
+        &mut state,
+        Invocation::new(ids::NEW_DOCUMENT),
+    ));
+    assert_eq!(
+        registry.availability(&state, ids::RETRY_LOADING).unwrap(),
+        Ok(())
+    );
+    assert_eq!(
+        run(&registry, &mut state, Invocation::new(ids::RETRY_LOADING)),
+        Outcome::Done
+    );
+    assert_eq!(
+        state.document(failed).unwrap().load_state(),
+        LoadState::Loading
+    );
+}
+
+#[test]
+fn region_inverse_targets_the_adjusted_mode_after_a_switch() {
+    let (registry, mut state) = running();
+    run(&registry, &mut state, Invocation::new(ids::MODE_DEV));
+    let before = state.modes().clone();
+    let entry = registry
+        .execute(
+            &mut state,
+            Invocation::new(ids::HIDE_REGION).with(Argument::Region(Region::Tabs)),
+        )
+        .unwrap()
+        .history
+        .unwrap();
+    run(&registry, &mut state, Invocation::new(ids::MODE_WRITE));
+    registry
+        .execute(&mut state, entry.inverse.unwrap())
+        .unwrap();
+    assert_eq!(
+        state.modes().visible_regions(Mode::Development),
+        before.visible_regions(Mode::Development)
+    );
+    assert!(
+        state.modes().overrides().is_empty(),
+        "nenhum ajuste novo na escrita"
+    );
+    assert_eq!(state.mode(), Mode::Writing);
+}
+
+#[test]
+fn stale_discard_drops_the_outdated_confirmation() {
+    let (registry, mut state) = running();
+    let a = opened(run(
+        &registry,
+        &mut state,
+        Invocation::new(ids::NEW_DOCUMENT),
+    ));
+    state.record_edit(a).unwrap();
+    run(&registry, &mut state, Invocation::new(ids::CLOSE_DOCUMENT));
+    state.record_edit(a).unwrap();
+    assert_eq!(
+        registry.execute(&mut state, Invocation::new(ids::DISCARD)),
+        Err(CommandError::State(StateError::StaleConfirmation))
+    );
+    assert!(state.pending_confirmation().is_none());
+    assert!(state.document(a).is_some(), "nada foi descartado");
+}

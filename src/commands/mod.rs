@@ -204,7 +204,11 @@ pub struct Executed {
     pub history: Option<HistoryEntry>,
 }
 
-/// Erro de execução de comando (D.12). Nenhum erro altera o estado.
+/// Erro de execução de comando (D.12).
+///
+/// Nenhum erro altera o estado, com uma exceção herdada da Frente B:
+/// `State(StaleConfirmation)` descarta a confirmação desatualizada, para que o
+/// usuário veja um novo pedido com a situação atual.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandError {
     UnknownCommand(CommandId),
@@ -315,7 +319,8 @@ impl CommandRegistry {
     /// Valida e executa uma invocação.
     ///
     /// A ordem é: comando conhecido, disponibilidade, argumentos, execução. Se
-    /// qualquer etapa falhar, o estado não muda.
+    /// qualquer etapa falhar, o estado não muda, salvo a exceção descrita em
+    /// [`CommandError`].
     pub fn execute(
         &self,
         state: &mut EditorState,

@@ -106,12 +106,20 @@ const MODE_REQUIRED: &[ArgumentSpec] = &[ArgumentSpec {
     required: true,
     description: "Modo de interface de destino",
 }];
-const REGION_REQUIRED: &[ArgumentSpec] = &[ArgumentSpec {
-    name: "região",
-    kind: ArgumentKind::Region,
-    required: true,
-    description: "Região lógica da interface",
-}];
+const REGION_REQUIRED: &[ArgumentSpec] = &[
+    ArgumentSpec {
+        name: "região",
+        kind: ArgumentKind::Region,
+        required: true,
+        description: "Região lógica da interface",
+    },
+    ArgumentSpec {
+        name: "modo",
+        kind: ArgumentKind::Mode,
+        required: false,
+        description: "Modo cujo layout será ajustado; o corrente quando omitido",
+    },
+];
 
 #[allow(clippy::too_many_arguments)]
 fn command(
@@ -357,6 +365,7 @@ pub(super) fn run(
 ) -> Result<Executed, CommandError> {
     let id = invocation.id;
     let first = invocation.arguments.first().cloned();
+    let second = invocation.arguments.get(1).cloned();
     let recorded = |inverse: Option<Invocation>| {
         Some(HistoryEntry {
             invocation: invocation.clone(),
@@ -388,7 +397,10 @@ pub(super) fn run(
             (outcome, history)
         }
         Action::RetryLoading => {
-            let document = target(state, first, id)?;
+            let document = match first {
+                Some(_) => target(state, first, id)?,
+                None => failed_target(state, id)?,
+            };
             state.retry_loading(document)?;
             (Outcome::Done, recorded(None))
         }
@@ -416,11 +428,15 @@ pub(super) fn run(
             let Some(Argument::Region(region)) = first else {
                 unreachable!("argumento validado pelo registro");
             };
-            let before = state.modes().is_visible(region);
+            let mode = match second {
+                Some(Argument::Mode(mode)) => mode,
+                _ => state.mode(),
+            };
+            let before = state.modes().visible_regions(mode).contains(region);
             let visible = visible.unwrap_or(!before);
-            state.set_region_visible(region, visible)?;
+            state.set_region_visible_in(mode, region, visible)?;
             let history = (before != visible)
-                .then(|| recorded(Some(region_inverse(region, before))))
+                .then(|| recorded(Some(region_inverse(mode, region, before))))
                 .flatten();
             (Outcome::Done, history)
         }
@@ -499,11 +515,29 @@ fn activate(
     Ok((Outcome::Activated(document), history))
 }
 
-fn region_inverse(region: Region, was_visible: bool) -> Invocation {
+/// Inverso de um ajuste de região, preso ao modo ajustado para continuar
+/// correto mesmo que o modo corrente mude antes do desfazer.
+fn region_inverse(mode: Mode, region: Region, was_visible: bool) -> Invocation {
     let id = if was_visible {
         ids::SHOW_REGION
     } else {
         ids::HIDE_REGION
     };
-    Invocation::new(id).with(Argument::Region(region))
+    Invocation::new(id)
+        .with(Argument::Region(region))
+        .with(Argument::Mode(mode))
+}
+
+/// Sem argumento, `document.retry` usa o ativo se ele falhou; senão, o primeiro
+/// documento com falha na ordem das abas.
+fn failed_target(state: &EditorState, id: CommandId) -> Result<DocumentId, CommandError> {
+    let failed = |document: &&crate::app::DocumentState| {
+        matches!(document.load_state(), LoadState::Failed(_))
+    };
+    state
+        .active_document()
+        .filter(failed)
+        .or_else(|| state.documents().iter().find(failed))
+        .map(|document| document.id())
+        .ok_or(CommandError::Unavailable(id, Unavailable::NoFailedDocument))
 }

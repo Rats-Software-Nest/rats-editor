@@ -27,9 +27,9 @@ Categorias: Aplicação, Documento, Navegação, Modo, Layout e Diálogo.
 | `navigation.activate` | documento | não | sim |
 | `mode.switch` | modo | não | sim |
 | `mode.minimal` … `mode.assist` | — | não | sim |
-| `layout.show-region` | região | não | sim |
-| `layout.hide-region` | região | não | sim |
-| `layout.toggle-region` | região | não | sim |
+| `layout.show-region` | região, modo (opcional, corrente) | não | sim |
+| `layout.hide-region` | região, modo (opcional, corrente) | não | sim |
+| `layout.toggle-region` | região, modo (opcional, corrente) | não | sim |
 | `layout.reset` | — | não | não |
 | `dialog.discard` | — | não | não |
 | `dialog.cancel` | — | não | não |
@@ -37,7 +37,8 @@ Categorias: Aplicação, Documento, Navegação, Modo, Layout e Diálogo.
 
 Os oito atalhos de modo usam o identificador do registro de modos
 (`mode.<id>`). A navegação percorre os documentos na ordem das abas e dá a volta
-nas pontas.
+nas pontas. Sem argumento, `document.retry` usa o documento ativo se ele falhou e,
+senão, o primeiro documento com falha.
 
 ## Argumentos
 
@@ -57,7 +58,9 @@ navegar, nenhum documento com falha, nenhuma confirmação pendente ou modo já 
 
 `CommandRegistry::execute` segue a ordem: comando conhecido, disponibilidade,
 argumentos, execução no `EditorState`. Qualquer falha devolve `CommandError` sem
-alterar o estado. O resultado (`Outcome`) informa documento aberto ou ativado, troca
+alterar o estado, com uma exceção herdada da Frente B: `dialog.discard` sobre uma
+confirmação desatualizada devolve `StaleConfirmation` e descarta essa confirmação,
+para que o usuário receba um pedido novo com a situação atual. O resultado (`Outcome`) informa documento aberto ou ativado, troca
 de modo, confirmação pedida ou cancelamento. Fechar e sair passam pela confirmação
 destrutiva da Frente B; `dialog.discard` e `dialog.cancel` respondem a ela.
 
@@ -65,7 +68,8 @@ destrutiva da Frente B; `dialog.discard` e `dialog.cancel` respondem a ela.
 
 Toda execução que muda o estado devolve um `HistoryEntry` com a invocação feita.
 Comandos reversíveis trazem também a invocação inversa, e os testes verificam que
-executá-la restaura o estado anterior. Comandos que não mudam nada (trocar para o
+executá-la restaura o estado anterior. O inverso de um ajuste de região traz o modo
+ajustado, então continua correto mesmo depois de uma troca de modo. Comandos que não mudam nada (trocar para o
 modo corrente, ativar o documento já ativo, cancelar) não geram entrada. O undo e
 redo do texto pertence ao `rats-text`; este histórico cobre apenas comandos sobre o
 estado do editor. Guardar e percorrer o histórico fica com quem o consumir.

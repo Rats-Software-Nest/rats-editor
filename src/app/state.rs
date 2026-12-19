@@ -132,8 +132,17 @@ impl EditorState {
     /// Mostra ou oculta uma região no modo corrente. O ajuste fica guardado
     /// para esse modo e volta quando o usuário retornar a ele.
     pub fn set_region_visible(&mut self, region: Region, visible: bool) -> Result<(), StateError> {
+        self.set_region_visible_in(self.modes.current(), region, visible)
+    }
+
+    /// Mostra ou oculta uma região num modo qualquer, corrente ou não.
+    pub fn set_region_visible_in(
+        &mut self,
+        mode: Mode,
+        region: Region,
+        visible: bool,
+    ) -> Result<(), StateError> {
         self.ensure_open()?;
-        let mode = self.modes.current();
         if self.modes.set_visible(mode, region, visible) {
             Ok(())
         } else {
