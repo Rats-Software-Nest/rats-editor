@@ -13,6 +13,7 @@ reference/cli
 architecture/foundation
 architecture/application-state
 architecture/modes
+architecture/commands
 development/contributing
 changelog
 fundacao-rust

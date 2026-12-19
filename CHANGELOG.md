@@ -13,3 +13,6 @@
 - Frente C: registro dos oito modos com IDs estáveis, capacidades e regiões visíveis por modo,
   troca de modo sem perder documentos nem confirmações, ajustes de visibilidade guardados por
   modo e restaurados pelo snapshot, e região de avisos críticos que nenhum modo oculta.
+- Frente D: registro de comandos com IDs estáveis, metadados alinhados ao rats-actions,
+  argumentos tipados, disponibilidade com motivo, execução validada, navegação entre documentos,
+  comandos de modo e layout, fechamento e saída com confirmação, e histórico com inversos.
