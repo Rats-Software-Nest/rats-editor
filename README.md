@@ -15,6 +15,10 @@ não está ligado a leitura de arquivos nem a um frontend.
 A Frente C acrescenta a troca de modo sem reiniciar, com capacidades e regiões
 visíveis próprias de cada modo e ajustes de visibilidade lembrados por modo.
 
+A Frente D acrescenta o registro de comandos que paleta, atalhos e menus usarão:
+abrir, fechar, navegar, trocar modo, ajustar regiões e sair, com validação de
+argumentos, disponibilidade e histórico com inversos.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
@@ -29,6 +33,7 @@ cargo run --locked --jobs 5 -- --version
 - [Arquitetura da Fase A](docs/architecture/foundation.md)
 - [Estado da aplicação](docs/architecture/application-state.md)
 - [Modos de interface](docs/architecture/modes.md)
+- [Comandos](docs/architecture/commands.md)
 - [Desenvolvimento e documentação](docs/development/contributing.md)
 - [Referência e diagnóstico](docs/reference/cli.md)
 - [Histórico de alterações](CHANGELOG.md)
