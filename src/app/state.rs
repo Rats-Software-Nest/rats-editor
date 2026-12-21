@@ -397,7 +397,13 @@ impl EditorState {
             return Ok(Request::Cancelled);
         }
         let action = pending.confirmation.action;
-        if self.revisions_at_risk(action) != pending.revisions {
+        let reload_obsolete = match action {
+            DestructiveAction::Reload(id) => self
+                .document(id)
+                .is_none_or(|document| document.external_change().is_none()),
+            _ => false,
+        };
+        if reload_obsolete || self.revisions_at_risk(action) != pending.revisions {
             return Err(StateError::StaleConfirmation);
         }
         self.execute(action);
@@ -513,11 +519,15 @@ impl EditorState {
         self.documents.remove(index);
         self.activation.retain(|&other| other != id);
         if self.active == Some(id) {
-            self.active = self
+            self.active = None;
+            let next = self
                 .documents
                 .get(index)
                 .or_else(|| self.documents.last())
                 .map(DocumentState::id);
+            if let Some(next) = next {
+                self.touch(next);
+            }
         }
     }
 

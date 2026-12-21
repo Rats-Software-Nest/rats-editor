@@ -37,7 +37,8 @@ impl EditorState {
     /// Abas na ordem atual: fixadas primeiro, depois as demais.
     pub fn tabs(&self) -> Vec<Tab> {
         let documents = self.documents();
-        let paths: Vec<_> = documents.iter().map(DocumentState::path).collect();
+        // Títulos a partir da chave normalizada, para não exibir `.` e `..`.
+        let paths: Vec<_> = documents.iter().map(DocumentState::key).collect();
         let titles = path::tab_titles(&paths);
         documents
             .iter()

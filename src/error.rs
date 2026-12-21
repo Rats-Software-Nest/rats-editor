@@ -103,6 +103,8 @@ pub enum StateError {
     ReadOnly(DocumentId),
     /// Não há mudança externa registrada no documento.
     NoExternalChange(DocumentId),
+    /// O arquivo foi apagado fora do editor e não pode ser recarregado.
+    FileDeleted(DocumentId),
 }
 
 impl fmt::Display for StateError {
@@ -127,6 +129,7 @@ impl fmt::Display for StateError {
             Self::Untitled(id) => write!(f, "{id} ainda não tem caminho"),
             Self::ReadOnly(id) => write!(f, "{id} é somente leitura"),
             Self::NoExternalChange(id) => write!(f, "{id} não tem mudança externa pendente"),
+            Self::FileDeleted(id) => write!(f, "o arquivo de {id} foi apagado fora do editor"),
         }
     }
 }

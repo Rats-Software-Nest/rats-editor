@@ -85,6 +85,7 @@ pub struct DocumentState {
     pinned: bool,
     read_only: bool,
     stamp: Option<FileStamp>,
+    tracked: bool,
     external: Option<ExternalChange>,
 }
 
@@ -101,6 +102,7 @@ impl DocumentState {
             pinned: false,
             read_only: false,
             stamp: None,
+            tracked: false,
             external: None,
         }
     }
@@ -163,6 +165,12 @@ impl DocumentState {
         self.stamp.map(|stamp| stamp.len)
     }
 
+    /// O documento foi lido ou gravado por um [`super::store::DocumentStore`],
+    /// então sua marca serve de base para detectar mudanças externas.
+    pub fn is_tracked(&self) -> bool {
+        self.tracked
+    }
+
     /// Mudança externa detectada e ainda não resolvida.
     pub fn external_change(&self) -> Option<ExternalChange> {
         self.external
@@ -220,12 +228,13 @@ impl DocumentState {
     }
 
     pub(crate) fn set_file(&mut self, stamp: Option<FileStamp>, read_only: bool) {
-        self.stamp = stamp;
+        self.set_stamp(stamp);
         self.read_only = read_only;
     }
 
     pub(crate) fn set_stamp(&mut self, stamp: Option<FileStamp>) {
         self.stamp = stamp;
+        self.tracked = true;
     }
 
     pub(crate) fn set_external(&mut self, change: Option<ExternalChange>) {

@@ -583,3 +583,125 @@ fn document_commands_cover_tabs_and_external_changes() {
         "o alvo de fechar os outros fica"
     );
 }
+
+#[test]
+fn keeping_a_deleted_file_is_not_reported_again() {
+    let mut store = MemoryStore::new();
+    store.put("/p/b.txt", "b");
+    let mut state = running();
+    let b = loaded(&mut state, &mut store, "/p/b.txt");
+    store.remove(Path::new("/p/b.txt"));
+    state.check_external(&mut store).unwrap();
+    state
+        .resolve_external(b, ExternalResolution::KeepMine)
+        .unwrap();
+    assert_eq!(state.check_external(&mut store), Ok(vec![]));
+
+    // Se o arquivo voltar, é uma mudança nova.
+    let stamp = store.put("/p/b.txt", "de volta");
+    assert_eq!(
+        state.check_external(&mut store),
+        Ok(vec![(b, Some(ExternalChange::Modified(stamp)))])
+    );
+}
+
+#[test]
+fn a_deleted_file_cannot_be_reloaded() {
+    let mut store = MemoryStore::new();
+    store.put("/p/a.txt", "a");
+    let mut state = running();
+    let a = loaded(&mut state, &mut store, "/p/a.txt");
+    state.record_edit(a).unwrap();
+    store.remove(Path::new("/p/a.txt"));
+    state.check_external(&mut store).unwrap();
+    let before = state.clone();
+    assert_eq!(
+        state.resolve_external(a, ExternalResolution::Reload),
+        Err(StateError::FileDeleted(a))
+    );
+    assert_eq!(state, before, "as alterações continuam");
+}
+
+#[test]
+fn reload_confirmation_is_stale_once_the_change_is_gone() {
+    let mut store = MemoryStore::new();
+    let original = store.put("/p/a.txt", "a");
+    let mut state = running();
+    let a = loaded(&mut state, &mut store, "/p/a.txt");
+    state.record_edit(a).unwrap();
+    store.put("/p/a.txt", "b");
+    state.check_external(&mut store).unwrap();
+    let confirmation = ask(state
+        .resolve_external(a, ExternalResolution::Reload)
+        .unwrap());
+
+    // O usuário escolhe manter por outro caminho antes de responder; o pedido
+    // de recarga pendente fica obsoleto.
+    let _ = original;
+    state
+        .resolve_external(a, ExternalResolution::KeepMine)
+        .unwrap();
+    assert_eq!(
+        state.confirm(confirmation.token, Decision::Discard),
+        Err(StateError::StaleConfirmation)
+    );
+    assert!(
+        state.document(a).unwrap().is_modified(),
+        "nada foi descartado"
+    );
+}
+
+#[test]
+fn closing_the_active_document_updates_activation_order() {
+    let mut state = running();
+    let a = state.open_untitled().unwrap();
+    let b = state.open_untitled().unwrap();
+    let _c = state.open_untitled().unwrap();
+    let d = state.open_untitled().unwrap();
+    state.activate(a).unwrap();
+    state.request_close(a).unwrap();
+    assert_eq!(state.active(), Some(b));
+    assert_eq!(state.recently_active()[0], b);
+    assert_eq!(state.recently_active()[1], d);
+}
+
+#[test]
+fn tab_titles_use_normalized_paths() {
+    let mut state = running();
+    state.open_path("/p/x/../a/mod.rs").unwrap();
+    state.open_path("/q/a/mod.rs").unwrap();
+    let titles: Vec<_> = state.tabs().into_iter().map(|tab| tab.title).collect();
+    assert_eq!(titles, ["mod.rs — p/a", "mod.rs — q/a"]);
+}
+
+#[test]
+fn save_as_to_its_own_path_still_detects_conflicts() {
+    let mut store = MemoryStore::new();
+    store.put("/p/a.txt", "v1");
+    let mut state = running();
+    let a = loaded(&mut state, &mut store, "/p/a.txt");
+    let revision = state.record_edit(a).unwrap();
+    let external = store.put("/p/a.txt", "outro");
+    assert_eq!(
+        state.save_as(&mut store, a, "/p/./a.txt", b"meu", revision),
+        Ok(SaveOutcome::Conflict(ExternalChange::Modified(external)))
+    );
+    assert_eq!(store.content(Path::new("/p/a.txt")), Some(&b"outro"[..]));
+}
+
+#[test]
+fn documents_loaded_outside_the_store_are_not_flagged() {
+    let mut store = MemoryStore::new();
+    store.put("/p/a.txt", "a");
+    let mut state = running();
+    let a = state.open_path("/p/a.txt").unwrap();
+    state.finish_loading(a, Ok(())).unwrap();
+    assert!(!state.document(a).unwrap().is_tracked());
+    assert_eq!(state.check_external(&mut store), Ok(vec![]));
+    let revision = state.record_edit(a).unwrap();
+    assert!(matches!(
+        state.save(&mut store, a, b"novo", revision),
+        Ok(SaveOutcome::Saved(_))
+    ));
+    assert!(state.document(a).unwrap().is_tracked());
+}

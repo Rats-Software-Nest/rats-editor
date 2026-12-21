@@ -97,7 +97,12 @@ impl EditorState {
         if document.is_read_only() {
             return Err(StateError::ReadOnly(id));
         }
-        let expectation = stamp.map_or(Expectation::Absent, Expectation::Unchanged);
+        let expectation = match (document.is_tracked(), stamp) {
+            (true, Some(stamp)) => Expectation::Unchanged(stamp),
+            (true, None) => Expectation::Absent,
+            // Carregado fora do contrato: não há marca para comparar.
+            (false, _) => Expectation::Any,
+        };
         self.write(store, id, path, content, revision, expectation)
     }
 
@@ -116,8 +121,12 @@ impl EditorState {
     ) -> Result<SaveOutcome, StateError> {
         let path = path.into();
         self.saveable(id, revision)?;
-        if let Some(other) = self.find_path(&path).filter(|&other| other != id) {
-            return Err(StateError::AlreadyOpen(other));
+        match self.find_path(&path) {
+            // Salvar como no próprio caminho é um salvamento comum, com detecção
+            // de conflito.
+            Some(other) if other == id => return self.save(store, id, content, revision),
+            Some(other) => return Err(StateError::AlreadyOpen(other)),
+            None => {}
         }
         let outcome = self.write(store, id, path.clone(), content, revision, Expectation::Any)?;
         if matches!(outcome, SaveOutcome::Saved(_)) {
@@ -131,8 +140,8 @@ impl EditorState {
     /// Compara cada documento com o armazenamento e registra mudanças externas.
     ///
     /// Devolve os documentos cuja situação mudou nesta verificação. Documentos
-    /// sem caminho ou ainda não carregados são ignorados; falhas de consulta não
-    /// alteram o documento.
+    /// sem caminho, ainda não carregados ou que nunca passaram pelo armazenamento
+    /// são ignorados; falhas de consulta não alteram o documento.
     pub fn check_external(
         &mut self,
         store: &mut dyn DocumentStore,
@@ -140,19 +149,18 @@ impl EditorState {
         self.ensure_open()?;
         let mut changed = Vec::new();
         for document in self.documents_mut() {
-            let (Some(path), true) = (document.path().map(PathBuf::from), document.is_ready())
-            else {
+            let ready = document.is_ready() && document.is_tracked();
+            let (Some(path), true) = (document.path().map(PathBuf::from), ready) else {
                 continue;
             };
             let Ok(current) = store.stamp(&path) else {
                 continue;
             };
-            let change = match current {
-                None => Some(ExternalChange::Deleted),
-                Some(stamp) if Some(stamp) != document.stamp() => {
-                    Some(ExternalChange::Modified(stamp))
-                }
-                Some(_) => None,
+            let change = match (current, document.stamp()) {
+                (current, known) if current == known => None,
+                (None, Some(_)) => Some(ExternalChange::Deleted),
+                (Some(stamp), _) => Some(ExternalChange::Modified(stamp)),
+                (None, None) => None,
             };
             if change != document.external_change() {
                 document.set_external(change);
@@ -167,7 +175,9 @@ impl EditorState {
     /// `KeepMine` aceita o arquivo atual como base do próximo salvamento e marca
     /// o documento como modificado, pois o conteúdo do editor difere do arquivo.
     /// `Reload` volta o documento a `Loading`; se houver alterações não salvas,
-    /// passa antes pela confirmação destrutiva.
+    /// passa antes pela confirmação destrutiva. Um arquivo apagado não pode ser
+    /// recarregado (`StateError::FileDeleted`), para não descartar o único
+    /// conteúdo que resta.
     pub fn resolve_external(
         &mut self,
         id: DocumentId,
@@ -189,6 +199,9 @@ impl EditorState {
                     document.record_edit();
                 }
                 Ok(Request::Completed)
+            }
+            ExternalResolution::Reload if change == ExternalChange::Deleted => {
+                Err(StateError::FileDeleted(id))
             }
             ExternalResolution::Reload => self.request(DestructiveAction::Reload(id)),
         }

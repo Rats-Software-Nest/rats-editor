@@ -42,13 +42,14 @@ sessão ignora caminhos repetidos. O comando `document.open` devolve
 repetição e com no máximo `RECENT_LIMIT` (20) entradas. A lista fica só em memória;
 persistir cabe ao `rats-config`. `recently_active()` lista os documentos abertos do
 mais recentemente ativado ao menos, base para alternar entre os últimos documentos.
+O documento que assume ao fechar o ativo vai para o topo dessa lista.
 
 ## Abas e ordenação
 
 `tabs()` devolve a aba de cada documento: título, ativo, fixado, modificado,
 somente leitura, carregamento e mudança externa. Arquivos de mesmo nome recebem os
 diretórios mais próximos necessários para distingui-los (`mod.rs — app`,
-`mod.rs — modes`).
+`mod.rs — modes`), calculados sobre o caminho normalizado.
 
 As abas fixadas ficam sempre antes das demais. `pin` leva o documento ao fim do grupo
 fixado e `unpin` ao início do grupo não fixado. `move_document` reposiciona dentro do
@@ -77,7 +78,11 @@ Fluxos no estado:
 - `save` grava a revisão informada exigindo que o arquivo esteja como na última
   leitura ou gravação. Somente leitura e sem nome são recusados antes de gravar.
 - `save_as` grava num caminho novo, que passa a ser o do documento. A substituição de
-  um arquivo existente deve ter sido confirmada pelo diálogo antes da chamada.
+  um arquivo existente deve ter sido confirmada pelo diálogo antes da chamada. Salvar
+  como no próprio caminho é tratado como `save`, com detecção de conflito.
+- Documentos lidos ou gravados pelo armazenamento ficam rastreados
+  (`is_tracked`). Um documento carregado pela API antiga `finish_loading` não tem marca
+  de base: `check_external` o ignora e o primeiro `save` grava sem comparar.
 - Falha de gravação devolve `SaveOutcome::Failed` sem mudar o estado.
 
 `MemoryStore` implementa o contrato em memória, com relógio lógico e métodos para
@@ -86,7 +91,7 @@ apenas ele.
 
 ## Mudanças externas
 
-`check_external` compara a marca de cada documento carregado com o armazenamento e
+`check_external` compara a marca de cada documento rastreado com o armazenamento e
 registra `ExternalChange::Modified` ou `Deleted`, devolvendo só o que mudou desde a
 última verificação. `save` também detecta a mudança e devolve
 `SaveOutcome::Conflict` sem gravar.
@@ -97,7 +102,10 @@ registra `ExternalChange::Modified` ou `Deleted`, devolvendo só o que mudou des
   documento como modificado, pois o editor difere do disco. Se o arquivo foi apagado,
   o próximo salvamento o recria.
 - `Reload` volta o documento a `Loading`. Com alterações não salvas, passa antes pela
-  confirmação destrutiva (`DestructiveAction::Reload`).
+  confirmação destrutiva (`DestructiveAction::Reload`). A confirmação fica obsoleta se
+  a mudança externa deixar de existir antes da resposta. Um arquivo apagado não pode
+  ser recarregado (`StateError::FileDeleted`), para não descartar o único conteúdo que
+  resta.
 
 ## Limites desta frente
 
