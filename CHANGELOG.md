@@ -19,3 +19,7 @@
 - Frente E: caminhos normalizados e duplicatas, documentos sem nome numerados, metadados, recentes
   e ordem de ativação, abas com títulos distintos, fixação e ordenação, fechar outros e todos,
   contrato de leitura e salvamento com armazenamento simulado e detecção de mudanças externas.
+- Frente F: configurações tipadas em nove seções (inicialização, modos, frontend, perfil,
+  aparência, texto, salvamento, segurança e logging), chaves estáveis com validação,
+  camadas padrão, usuário, workspace e lançamento resolvidas em memória, segurança e logging
+  restritos ao usuário, e política de logs com nível, retenção e proteção de caminhos.

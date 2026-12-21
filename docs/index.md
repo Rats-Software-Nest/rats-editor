@@ -4,6 +4,7 @@
 Nesta versão de desenvolvimento, o CLI analisa os argumentos e inicializa o estado com
 o modo de interface, o frontend e o perfil de edição selecionados. O estado central
 modela ciclo de vida, documentos abertos, alterações não salvas e confirmações.
+As configurações são tipadas, validadas e resolvidas em camadas em memória.
 
 ```{toctree}
 :maxdepth: 2
@@ -15,6 +16,7 @@ architecture/application-state
 architecture/modes
 architecture/commands
 architecture/documents
+architecture/configuration
 development/contributing
 changelog
 fundacao-rust

@@ -48,6 +48,15 @@ impl EditorState {
         snapshot
     }
 
+    /// Aplica ajustes de visibilidade de configuração ou de snapshot. Ajustes
+    /// que ocultariam região bloqueada são ignorados.
+    pub fn apply_layout(&mut self, layouts: &[LayoutOverride]) {
+        for layout in layouts {
+            self.modes_mut()
+                .set_visible(layout.mode, layout.region, layout.visible);
+        }
+    }
+
     /// Cria uma sessão nova em `Starting` a partir de um snapshot.
     ///
     /// Cada caminho volta como documento em `Loading`, com identificador novo e
@@ -59,11 +68,7 @@ impl EditorState {
     pub fn restore(session: SessionId, mode: Option<Mode>, snapshot: SessionSnapshot) -> Self {
         let mode = mode.or(snapshot.mode).unwrap_or(Mode::Minimal);
         let mut state = Self::new(session, mode);
-        for layout in snapshot.layouts {
-            state
-                .modes_mut()
-                .set_visible(layout.mode, layout.region, layout.visible);
-        }
+        state.apply_layout(&snapshot.layouts);
         let ids: Vec<_> = snapshot
             .documents
             .into_iter()
