@@ -16,3 +16,6 @@
 - Frente D: registro de comandos com IDs estáveis, metadados alinhados ao rats-actions,
   argumentos tipados, disponibilidade com motivo, execução validada, navegação entre documentos,
   comandos de modo e layout, fechamento e saída com confirmação, e histórico com inversos.
+- Frente E: caminhos normalizados e duplicatas, documentos sem nome numerados, metadados, recentes
+  e ordem de ativação, abas com títulos distintos, fixação e ordenação, fechar outros e todos,
+  contrato de leitura e salvamento com armazenamento simulado e detecção de mudanças externas.

@@ -39,7 +39,7 @@ bytes não UTF-8. O documento aberto passa a ser o ativo. Ao fechar o ativo, o
 vizinho seguinte assume; sem seguinte, o anterior; sem documentos, nenhum.
 
 O conteúdo textual pertence ao `rats-text`. Caminhos duplicados, abas, ordenação
-e metadados pertencem à Frente E.
+e metadados estão em [Documentos](documents.md).
 
 ## Carregamento, erro e recuperação
 

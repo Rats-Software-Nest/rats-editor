@@ -95,6 +95,16 @@ pub enum StateError {
     StaleConfirmation,
     /// A região não pode ser ocultada.
     RegionLocked(Region),
+    /// O caminho já está aberto nesse documento.
+    AlreadyOpen(DocumentId),
+    /// A operação exige um documento com caminho.
+    Untitled(DocumentId),
+    /// O arquivo é somente leitura.
+    ReadOnly(DocumentId),
+    /// Não há mudança externa registrada no documento.
+    NoExternalChange(DocumentId),
+    /// O arquivo foi apagado fora do editor e não pode ser recarregado.
+    FileDeleted(DocumentId),
 }
 
 impl fmt::Display for StateError {
@@ -115,6 +125,11 @@ impl fmt::Display for StateError {
             Self::RegionLocked(region) => {
                 write!(f, "a região {} não pode ser ocultada", region.id())
             }
+            Self::AlreadyOpen(id) => write!(f, "o caminho já está aberto em {id}"),
+            Self::Untitled(id) => write!(f, "{id} ainda não tem caminho"),
+            Self::ReadOnly(id) => write!(f, "{id} é somente leitura"),
+            Self::NoExternalChange(id) => write!(f, "{id} não tem mudança externa pendente"),
+            Self::FileDeleted(id) => write!(f, "o arquivo de {id} foi apagado fora do editor"),
         }
     }
 }

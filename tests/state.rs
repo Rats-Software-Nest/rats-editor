@@ -349,6 +349,7 @@ fn snapshot_keeps_only_persistent_state() {
             documents: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
             active: Some(0),
             layouts: Vec::new(),
+            pinned: Vec::new(),
         }
     );
 
@@ -363,6 +364,7 @@ fn restore_starts_a_fresh_session_from_a_snapshot() {
         documents: vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")],
         active: Some(1),
         layouts: Vec::new(),
+        pinned: Vec::new(),
     };
     let state = EditorState::restore(SessionId::from_raw(9), None, snapshot.clone());
     assert_eq!(state.lifecycle(), Lifecycle::Starting);

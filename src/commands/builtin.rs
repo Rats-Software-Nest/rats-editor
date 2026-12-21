@@ -5,7 +5,7 @@ use super::{
     HistoryEntry, Invocation, Outcome, Unavailable,
 };
 use crate::{
-    app::{Decision, DocumentId, EditorState, LoadState, Request},
+    app::{Decision, DocumentId, EditorState, ExternalResolution, LoadState, Request},
     error::StateError,
     modes::{Mode, Region},
 };
@@ -19,6 +19,12 @@ pub mod ids {
     pub const OPEN_DOCUMENT: CommandId = CommandId::new("document.open");
     pub const CLOSE_DOCUMENT: CommandId = CommandId::new("document.close");
     pub const RETRY_LOADING: CommandId = CommandId::new("document.retry");
+    pub const CLOSE_OTHERS: CommandId = CommandId::new("document.close-others");
+    pub const CLOSE_ALL: CommandId = CommandId::new("document.close-all");
+    pub const PIN_DOCUMENT: CommandId = CommandId::new("document.pin");
+    pub const UNPIN_DOCUMENT: CommandId = CommandId::new("document.unpin");
+    pub const RELOAD_EXTERNAL: CommandId = CommandId::new("document.reload");
+    pub const KEEP_LOCAL: CommandId = CommandId::new("document.keep-local");
     pub const NEXT_DOCUMENT: CommandId = CommandId::new("navigation.next");
     pub const PREVIOUS_DOCUMENT: CommandId = CommandId::new("navigation.previous");
     pub const ACTIVATE_DOCUMENT: CommandId = CommandId::new("navigation.activate");
@@ -60,6 +66,10 @@ enum Action {
     NewDocument,
     OpenDocument,
     CloseDocument,
+    CloseOthers,
+    CloseAll,
+    Pin(bool),
+    External(ExternalResolution),
     RetryLoading,
     Step(Direction),
     Activate,
@@ -185,6 +195,66 @@ pub(super) fn catalog() -> Vec<Command> {
             DOCUMENT_OPTIONAL,
             CONFIRMS,
             Action::CloseDocument,
+        ),
+        command(
+            ids::CLOSE_OTHERS,
+            "Fechar os outros",
+            "Fecha os demais documentos não fixados, pedindo confirmação se houver alterações",
+            Document,
+            &["abas", "limpar"],
+            DOCUMENT_OPTIONAL,
+            CONFIRMS,
+            Action::CloseOthers,
+        ),
+        command(
+            ids::CLOSE_ALL,
+            "Fechar todos",
+            "Fecha todos os documentos não fixados, pedindo confirmação se houver alterações",
+            Document,
+            &["abas", "limpar"],
+            &[],
+            CONFIRMS,
+            Action::CloseAll,
+        ),
+        command(
+            ids::PIN_DOCUMENT,
+            "Fixar aba",
+            "Mantém o documento no grupo de abas fixadas",
+            Document,
+            &["aba", "prender"],
+            DOCUMENT_OPTIONAL,
+            PLAIN,
+            Action::Pin(true),
+        ),
+        command(
+            ids::UNPIN_DOCUMENT,
+            "Desafixar aba",
+            "Devolve o documento ao grupo de abas não fixadas",
+            Document,
+            &["aba", "soltar"],
+            DOCUMENT_OPTIONAL,
+            PLAIN,
+            Action::Pin(false),
+        ),
+        command(
+            ids::RELOAD_EXTERNAL,
+            "Recarregar do disco",
+            "Lê de novo um arquivo alterado fora do editor, pedindo confirmação se houver alterações",
+            Document,
+            &["externo", "conflito", "recarregar"],
+            DOCUMENT_OPTIONAL,
+            CONFIRMS,
+            Action::External(ExternalResolution::Reload),
+        ),
+        command(
+            ids::KEEP_LOCAL,
+            "Manter versão do editor",
+            "Mantém o conteúdo do editor diante de uma alteração externa; o próximo salvamento substitui o arquivo",
+            Document,
+            &["externo", "conflito", "manter"],
+            DOCUMENT_OPTIONAL,
+            PLAIN,
+            Action::External(ExternalResolution::KeepMine),
         ),
         command(
             ids::RETRY_LOADING,
@@ -339,7 +409,23 @@ pub(super) fn catalog() -> Vec<Command> {
 pub(super) fn availability(state: &EditorState, command: &Command) -> Result<(), Unavailable> {
     let documents = state.documents().len();
     match command.action {
-        Action::CloseDocument | Action::Activate if documents == 0 => Err(Unavailable::NoDocuments),
+        Action::CloseDocument
+        | Action::CloseOthers
+        | Action::CloseAll
+        | Action::Pin(_)
+        | Action::Activate
+            if documents == 0 =>
+        {
+            Err(Unavailable::NoDocuments)
+        }
+        Action::External(_)
+            if !state
+                .documents()
+                .iter()
+                .any(|document| document.external_change().is_some()) =>
+        {
+            Err(Unavailable::NoExternalChange)
+        }
         Action::Step(_) if documents == 0 => Err(Unavailable::NoDocuments),
         Action::Step(_) if documents == 1 => Err(Unavailable::SingleDocument),
         Action::RetryLoading
@@ -387,8 +473,52 @@ pub(super) fn run(
             let Some(Argument::Path(path)) = first else {
                 unreachable!("argumento validado pelo registro");
             };
-            let document = state.open_path(path)?;
-            (Outcome::Opened(document), recorded(None))
+            if let Some(existing) = state.find_path(&path) {
+                let previous = state.active();
+                state.open_path(path)?;
+                let history = match previous {
+                    Some(previous) if previous != existing => recorded(Some(
+                        Invocation::new(ids::ACTIVATE_DOCUMENT).with(Argument::Document(previous)),
+                    )),
+                    Some(_) => None,
+                    None => recorded(None),
+                };
+                (Outcome::Activated(existing), history)
+            } else {
+                let document = state.open_path(path)?;
+                (Outcome::Opened(document), recorded(None))
+            }
+        }
+        Action::CloseOthers => {
+            let document = target(state, first, id)?;
+            let outcome = request(state.request_close_others(document)?);
+            let history = (outcome == Outcome::Done).then(|| recorded(None)).flatten();
+            (outcome, history)
+        }
+        Action::CloseAll => {
+            let outcome = request(state.request_close_all()?);
+            let history = (outcome == Outcome::Done).then(|| recorded(None)).flatten();
+            (outcome, history)
+        }
+        Action::Pin(pinned) => {
+            let document = target(state, first, id)?;
+            let before = state.document(document).map(|d| d.is_pinned());
+            if pinned {
+                state.pin(document)?;
+            } else {
+                state.unpin(document)?;
+            }
+            let history = (before != Some(pinned)).then(|| recorded(None)).flatten();
+            (Outcome::Done, history)
+        }
+        Action::External(resolution) => {
+            let document = match first {
+                Some(_) => target(state, first, id)?,
+                None => external_target(state, id)?,
+            };
+            let outcome = request(state.resolve_external(document, resolution)?);
+            let history = (outcome == Outcome::Done).then(|| recorded(None)).flatten();
+            (outcome, history)
         }
         Action::CloseDocument => {
             let document = target(state, first, id)?;
@@ -526,6 +656,18 @@ fn region_inverse(mode: Mode, region: Region, was_visible: bool) -> Invocation {
     Invocation::new(id)
         .with(Argument::Region(region))
         .with(Argument::Mode(mode))
+}
+
+/// Sem argumento, os comandos de mudança externa usam o ativo se ele tem uma
+/// mudança pendente; senão, o primeiro documento com mudança na ordem das abas.
+fn external_target(state: &EditorState, id: CommandId) -> Result<DocumentId, CommandError> {
+    let changed = |document: &&crate::app::DocumentState| document.external_change().is_some();
+    state
+        .active_document()
+        .filter(changed)
+        .or_else(|| state.documents().iter().find(changed))
+        .map(|document| document.id())
+        .ok_or(CommandError::Unavailable(id, Unavailable::NoExternalChange))
 }
 
 /// Sem argumento, `document.retry` usa o ativo se ele falhou; senão, o primeiro

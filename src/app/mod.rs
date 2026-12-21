@@ -1,16 +1,24 @@
-//! Estado da aplicação: identificação, ciclo de vida, documentos e sessão.
+//! Estado da aplicação: identificação, ciclo de vida, documentos, abas,
+//! armazenamento e sessão.
 
 mod document;
 mod ids;
+mod io;
+pub mod path;
 mod session;
 mod state;
+pub mod store;
+mod tabs;
 
-pub use document::{DocumentState, LoadFailure, LoadState};
+pub use document::{DocumentState, ExternalChange, LoadFailure, LoadState};
 pub use ids::{DocumentId, SessionId};
+pub use io::{ExternalResolution, LoadOutcome, SaveFailure, SaveOutcome};
 pub use session::SessionSnapshot;
 pub use state::{
-    Confirmation, ConfirmationToken, Decision, DestructiveAction, EditorState, Lifecycle, Request,
+    Confirmation, ConfirmationToken, Decision, DestructiveAction, EditorState, Lifecycle,
+    RECENT_LIMIT, Request,
 };
+pub use tabs::{SortKey, Tab};
 
 use crate::{
     cli::LaunchOptions,

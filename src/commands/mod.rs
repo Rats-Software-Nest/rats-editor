@@ -133,6 +133,8 @@ pub enum Unavailable {
     NoPendingConfirmation,
     /// O modo pedido já é o corrente.
     AlreadyInMode,
+    /// Nenhum documento tem mudança externa pendente.
+    NoExternalChange,
 }
 
 impl fmt::Display for Unavailable {
@@ -144,6 +146,7 @@ impl fmt::Display for Unavailable {
             Self::NoFailedDocument => "nenhum documento falhou ao carregar",
             Self::NoPendingConfirmation => "não há confirmação pendente",
             Self::AlreadyInMode => "esse já é o modo corrente",
+            Self::NoExternalChange => "nenhum documento foi alterado fora do editor",
         })
     }
 }

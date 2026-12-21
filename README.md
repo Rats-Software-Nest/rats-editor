@@ -19,6 +19,11 @@ A Frente D acrescenta o registro de comandos que paleta, atalhos e menus usarão
 abrir, fechar, navegar, trocar modo, ajustar regiões e sair, com validação de
 argumentos, disponibilidade e histórico com inversos.
 
+A Frente E acrescenta o modelo de documentos: duplicatas, abas fixadas e ordenadas,
+recentes, e o contrato de leitura e salvamento com detecção de mudanças feitas por
+outros programas. O editor ainda não lê o disco: o adaptador de arquivos chega com
+os frontends.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
@@ -34,6 +39,7 @@ cargo run --locked --jobs 5 -- --version
 - [Estado da aplicação](docs/architecture/application-state.md)
 - [Modos de interface](docs/architecture/modes.md)
 - [Comandos](docs/architecture/commands.md)
+- [Documentos](docs/architecture/documents.md)
 - [Desenvolvimento e documentação](docs/development/contributing.md)
 - [Referência e diagnóstico](docs/reference/cli.md)
 - [Histórico de alterações](CHANGELOG.md)
