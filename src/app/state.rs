@@ -1,14 +1,19 @@
-//! Estado central da aplicação (B.02, B.03, B.06, B.08, B.09 e C.06).
+//! Estado central da aplicação (B.02, B.03, B.06, B.08, B.09, C.06, E.05, E.06,
+//! E.07 e E.10).
 
 use super::{
     document::{DocumentState, LoadFailure, LoadState},
     ids::{DocumentId, DocumentIds, SessionId},
+    path,
 };
 use crate::{
     error::StateError,
     modes::{Mode, ModeState, ModeSwitch, Region},
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Quantidade de caminhos guardados na lista de recentes.
+pub const RECENT_LIMIT: usize = 20;
 
 /// Ciclo de vida da aplicação.
 ///
@@ -25,6 +30,12 @@ pub enum Lifecycle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DestructiveAction {
     CloseDocument(DocumentId),
+    /// Fecha os demais documentos não fixados.
+    CloseOthers(DocumentId),
+    /// Fecha todos os documentos não fixados.
+    CloseAll,
+    /// Descarta o conteúdo local e lê o arquivo de novo.
+    Reload(DocumentId),
     Quit,
 }
 
@@ -82,6 +93,9 @@ pub struct EditorState {
     ids: DocumentIds,
     pending: Option<Pending>,
     last_token: u64,
+    last_untitled: u32,
+    recent: Vec<PathBuf>,
+    activation: Vec<DocumentId>,
 }
 
 impl EditorState {
@@ -96,6 +110,9 @@ impl EditorState {
             ids: DocumentIds::default(),
             pending: None,
             last_token: 0,
+            last_untitled: 0,
+            recent: Vec::new(),
+            activation: Vec::new(),
         }
     }
 
@@ -158,7 +175,7 @@ impl EditorState {
         Ok(())
     }
 
-    /// Documentos abertos, na ordem de abertura.
+    /// Documentos abertos, na ordem das abas.
     pub fn documents(&self) -> &[DocumentState] {
         &self.documents
     }
@@ -173,6 +190,27 @@ impl EditorState {
 
     pub fn active_document(&self) -> Option<&DocumentState> {
         self.active.and_then(|id| self.document(id))
+    }
+
+    /// Documentos abertos do mais recentemente ativado ao menos (E.07).
+    pub fn recently_active(&self) -> &[DocumentId] {
+        &self.activation
+    }
+
+    /// Caminhos abertos recentemente nesta sessão, do mais novo ao mais antigo,
+    /// sem repetição (E.06). A lista fica só em memória e guarda até
+    /// [`RECENT_LIMIT`] caminhos; documentos sem nome não entram.
+    pub fn recent(&self) -> &[PathBuf] {
+        &self.recent
+    }
+
+    /// Documento aberto para o mesmo caminho normalizado, se houver (E.05).
+    pub fn find_path(&self, path: &Path) -> Option<DocumentId> {
+        let key = path::normalize(path);
+        self.documents
+            .iter()
+            .find(|document| document.key() == Some(key.as_path()))
+            .map(DocumentState::id)
     }
 
     /// Documentos com alterações não salvas, na ordem das abas.
@@ -215,22 +253,32 @@ impl EditorState {
         }
     }
 
-    /// Abre um documento sem nome, vazio e pronto, e o torna ativo.
+    /// Abre um documento sem nome, vazio e pronto, e o torna ativo (E.03).
     pub fn open_untitled(&mut self) -> Result<DocumentId, StateError> {
         self.ensure_open()?;
         let id = self.ids.next();
-        self.push(DocumentState::untitled(id));
+        self.last_untitled += 1;
+        self.push(DocumentState::untitled(id, self.last_untitled));
         Ok(id)
     }
 
     /// Registra a abertura de um caminho, em `Loading`, e o torna ativo.
     ///
-    /// O estado não acessa o sistema de arquivos. Quem lê o arquivo informa o
-    /// resultado com [`EditorState::finish_loading`].
+    /// Se o mesmo caminho normalizado já estiver aberto, ativa o documento
+    /// existente e devolve seu identificador, sem criar outro (E.05). O estado não
+    /// acessa o sistema de arquivos: o carregamento é feito por
+    /// [`EditorState::load`] ou informado com [`EditorState::finish_loading`].
     pub fn open_path(&mut self, path: impl Into<PathBuf>) -> Result<DocumentId, StateError> {
         self.ensure_open()?;
+        let path = path.into();
+        if let Some(existing) = self.find_path(&path) {
+            self.touch(existing);
+            self.remember(&path);
+            return Ok(existing);
+        }
         let id = self.ids.next();
-        self.push(DocumentState::from_path(id, path.into()));
+        self.remember(&path);
+        self.push(DocumentState::from_path(id, path));
         Ok(id)
     }
 
@@ -267,7 +315,7 @@ impl EditorState {
     pub fn activate(&mut self, id: DocumentId) -> Result<(), StateError> {
         self.ensure_open()?;
         self.document_mut(id)?;
-        self.active = Some(id);
+        self.touch(id);
         Ok(())
     }
 
@@ -308,6 +356,19 @@ impl EditorState {
         self.request(DestructiveAction::CloseDocument(id))
     }
 
+    /// Pede o fechamento dos demais documentos não fixados (E.10).
+    pub fn request_close_others(&mut self, id: DocumentId) -> Result<Request, StateError> {
+        self.ensure_open()?;
+        self.document_mut(id)?;
+        self.request(DestructiveAction::CloseOthers(id))
+    }
+
+    /// Pede o fechamento de todos os documentos não fixados (E.10).
+    pub fn request_close_all(&mut self) -> Result<Request, StateError> {
+        self.ensure_open()?;
+        self.request(DestructiveAction::CloseAll)
+    }
+
     /// Pede o encerramento da aplicação.
     pub fn request_quit(&mut self) -> Result<Request, StateError> {
         self.ensure_open()?;
@@ -343,7 +404,7 @@ impl EditorState {
         Ok(Request::Completed)
     }
 
-    fn request(&mut self, action: DestructiveAction) -> Result<Request, StateError> {
+    pub(crate) fn request(&mut self, action: DestructiveAction) -> Result<Request, StateError> {
         let revisions = self.revisions_at_risk(action);
         if revisions.is_empty() {
             self.pending = None;
@@ -371,30 +432,77 @@ impl EditorState {
                 .then(|| (document.id(), document.revision()))
         };
         match action {
-            DestructiveAction::CloseDocument(id) => {
+            DestructiveAction::CloseDocument(id) | DestructiveAction::Reload(id) => {
                 self.document(id).and_then(at_risk).into_iter().collect()
             }
+            DestructiveAction::CloseOthers(_) | DestructiveAction::CloseAll => self
+                .closing(action)
+                .iter()
+                .filter_map(|&id| self.document(id).and_then(at_risk))
+                .collect(),
             DestructiveAction::Quit => self.documents.iter().filter_map(at_risk).collect(),
         }
+    }
+
+    /// Documentos que uma ação de fechamento em lote fecharia.
+    fn closing(&self, action: DestructiveAction) -> Vec<DocumentId> {
+        let keep = match action {
+            DestructiveAction::CloseOthers(id) => Some(id),
+            _ => None,
+        };
+        self.documents
+            .iter()
+            .filter(|document| !document.is_pinned() && Some(document.id()) != keep)
+            .map(DocumentState::id)
+            .collect()
     }
 
     fn execute(&mut self, action: DestructiveAction) {
         match action {
             DestructiveAction::CloseDocument(id) => self.remove(id),
+            DestructiveAction::CloseOthers(_) | DestructiveAction::CloseAll => {
+                for id in self.closing(action) {
+                    self.remove(id);
+                }
+            }
+            DestructiveAction::Reload(id) => {
+                if let Some(document) = self.documents.iter_mut().find(|d| d.id() == id) {
+                    document.discard_changes();
+                    document.set_external(None);
+                    document.set_load(LoadState::Loading);
+                }
+            }
             DestructiveAction::Quit => self.close_all(),
         }
     }
 
     fn close_all(&mut self) {
         self.documents.clear();
+        self.activation.clear();
         self.active = None;
         self.pending = None;
         self.lifecycle = Lifecycle::Closed;
     }
 
     fn push(&mut self, document: DocumentState) {
-        self.active = Some(document.id());
+        let id = document.id();
         self.documents.push(document);
+        self.touch(id);
+    }
+
+    /// Torna o documento ativo e o coloca no topo da ordem de ativação.
+    fn touch(&mut self, id: DocumentId) {
+        self.active = Some(id);
+        self.activation.retain(|&other| other != id);
+        self.activation.insert(0, id);
+    }
+
+    /// Coloca o caminho no topo da lista de recentes.
+    fn remember(&mut self, path: &Path) {
+        let key = path::normalize(path);
+        self.recent.retain(|other| path::normalize(other) != key);
+        self.recent.insert(0, path.to_path_buf());
+        self.recent.truncate(RECENT_LIMIT);
     }
 
     /// Remove um documento e escolhe o vizinho seguinte, ou o anterior, como ativo.
@@ -403,6 +511,7 @@ impl EditorState {
             return;
         };
         self.documents.remove(index);
+        self.activation.retain(|&other| other != id);
         if self.active == Some(id) {
             self.active = self
                 .documents
@@ -412,14 +521,17 @@ impl EditorState {
         }
     }
 
-    fn ensure_open(&self) -> Result<(), StateError> {
+    pub(crate) fn ensure_open(&self) -> Result<(), StateError> {
         match self.lifecycle {
             Lifecycle::Closed => Err(StateError::Closed),
             Lifecycle::Starting | Lifecycle::Running => Ok(()),
         }
     }
 
-    fn document_mut(&mut self, id: DocumentId) -> Result<&mut DocumentState, StateError> {
+    pub(crate) fn document_mut(
+        &mut self,
+        id: DocumentId,
+    ) -> Result<&mut DocumentState, StateError> {
         self.documents
             .iter_mut()
             .find(|document| document.id() == id)
@@ -427,13 +539,23 @@ impl EditorState {
     }
 
     pub(crate) fn push_restored(&mut self, path: PathBuf) -> DocumentId {
+        if let Some(existing) = self.find_path(&path) {
+            return existing;
+        }
         let id = self.ids.next();
         self.documents.push(DocumentState::from_path(id, path));
+        self.activation.push(id);
         id
     }
 
     pub(crate) fn set_active_restored(&mut self, id: Option<DocumentId>) {
-        self.active = id;
+        if let Some(id) = id {
+            self.touch(id);
+        }
+    }
+
+    pub(crate) fn documents_mut(&mut self) -> &mut Vec<DocumentState> {
+        &mut self.documents
     }
 
     pub(crate) fn modes_mut(&mut self) -> &mut ModeState {

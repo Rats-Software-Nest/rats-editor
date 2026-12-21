@@ -14,6 +14,7 @@ architecture/foundation
 architecture/application-state
 architecture/modes
 architecture/commands
+architecture/documents
 development/contributing
 changelog
 fundacao-rust
