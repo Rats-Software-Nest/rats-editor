@@ -249,7 +249,6 @@ fn validate_reports_hand_built_violations() {
     settings.text.tab_width = 0;
     settings.appearance.theme = "Tema".to_owned();
     settings.logging.directory = Some(PathBuf::from("relativo"));
-    settings.profile.keymap = Keymap::Custom;
     let hidden = LayoutOverride {
         mode: Mode::Minimal,
         region: Region::Notices,
@@ -272,12 +271,10 @@ fn validate_reports_hand_built_violations() {
             "logging.directory",
             "modes.minimal.notices",
             "modes.minimal.tabs",
-            "profile.custom-name",
         ]
     );
     assert_eq!(issues[3].1, SettingError::RegionLocked(Region::Notices));
     assert_eq!(issues[4].1, SettingError::Duplicate);
-    assert_eq!(issues[5].1, SettingError::MissingCustomName);
 }
 
 #[test]
@@ -335,24 +332,6 @@ fn workspace_cannot_change_security_or_logging() {
             .iter()
             .all(|issue| issue.error == SettingError::UserOnly)
     );
-}
-
-#[test]
-fn custom_profile_without_name_falls_back_to_the_default_profile() {
-    let user = Layer::new(Source::User).with("profile.keymap", text("custom"));
-    let resolution = resolve([user]);
-    assert_eq!(resolution.settings.profile.keymap, Keymap::Classic);
-    assert_eq!(resolution.origin("profile.keymap"), Source::Default);
-    assert_eq!(resolution.issues.len(), 1);
-    assert_eq!(resolution.issues[0].source, Source::User);
-    assert_eq!(resolution.issues[0].error, SettingError::MissingCustomName);
-
-    let named = Layer::new(Source::User)
-        .with("profile.keymap", text("custom"))
-        .with("profile.custom-name", text("meu-perfil"));
-    let resolution = resolve([named]);
-    assert!(resolution.issues.is_empty());
-    assert_eq!(resolution.settings.profile.keymap, Keymap::Custom);
 }
 
 #[test]

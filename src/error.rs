@@ -203,8 +203,6 @@ pub enum SettingError {
     RegionLocked(Region),
     /// Chave que só a configuração do usuário pode alterar.
     UserOnly,
-    /// Perfil `custom` sem `profile.custom-name`.
-    MissingCustomName,
 }
 
 impl fmt::Display for SettingError {
@@ -235,7 +233,6 @@ impl fmt::Display for SettingError {
                 write!(f, "a região {} não pode ser ocultada", region.id())
             }
             Self::UserOnly => f.write_str("só a configuração do usuário altera esta chave"),
-            Self::MissingCustomName => f.write_str("o perfil custom exige profile.custom-name"),
         }
     }
 }

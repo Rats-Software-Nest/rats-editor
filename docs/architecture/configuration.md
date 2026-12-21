@@ -43,9 +43,10 @@ Texto vazio desfaz `profile.custom-name` e `logging.directory`, e esse
 diretório precisa ser absoluto.
 
 `Settings::validate` confere uma configuração inteira, inclusive uma montada
-campo a campo, e devolve cada chave inválida com o motivo. Também confere as
-regras entre chaves: o perfil `custom` exige `profile.custom-name`, a região de
-avisos nunca é ocultada e cada modo e região aparece uma vez em `modes.layout`.
+campo a campo, e devolve cada chave inválida com o motivo. Também confere
+`modes.layout`: a região de avisos nunca é ocultada e cada modo e região aparece
+uma vez. Com `profile.keymap = custom` e sem `profile.custom-name`, vale o perfil
+personalizado padrão, como já acontece com `--keymap custom`.
 
 As mensagens de `SettingError` nunca repetem o valor recusado, que pode conter
 caminhos ou outros dados do usuário.
@@ -64,8 +65,7 @@ Um valor inválido não impede a inicialização: ele entra em `issues` com a
 origem, e a chave mantém o valor da camada anterior. Chaves de segurança e de
 logging têm escopo `User`, porque um workspace não confiável não deve liberar
 processos nem desviar ou ampliar logs. Um workspace que tenta alterá-las é
-ignorado da mesma forma. Se o resultado tiver o perfil `custom` sem nome, o
-perfil volta ao padrão. `Resolution::origin` informa a camada que definiu cada
+ignorado da mesma forma. `Resolution::origin` informa a camada que definiu cada
 valor efetivo.
 
 ## Inicialização

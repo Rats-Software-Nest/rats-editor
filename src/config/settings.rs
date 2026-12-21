@@ -194,7 +194,8 @@ impl Default for FrontendSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileSettings {
     pub keymap: Keymap,
-    /// Nome do perfil personalizado; obrigatório com `keymap = custom`.
+    /// Perfil personalizado usado com `keymap = custom`; `None` usa o perfil
+    /// personalizado padrão.
     pub custom_name: Option<String>,
     /// Tecla líder, por exemplo `space` ou `ctrl+space`.
     pub leader: String,

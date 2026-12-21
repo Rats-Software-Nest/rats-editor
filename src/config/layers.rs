@@ -5,7 +5,7 @@
 //! com valores inválidos.
 
 use super::registry::{Scope, Value};
-use super::settings::{ProfileSettings, Settings};
+use super::settings::Settings;
 use crate::{cli::LaunchOptions, error::SettingError};
 use std::collections::HashMap;
 
@@ -92,8 +92,7 @@ impl Resolution {
 ///
 /// Nenhum valor inválido impede a inicialização: ele é registrado em
 /// `issues` e a chave mantém o valor da camada anterior. Um workspace que tenta
-/// alterar segurança ou logging é ignorado da mesma forma. Por fim, um perfil
-/// `custom` sem nome volta ao perfil padrão.
+/// alterar segurança ou logging é ignorado da mesma forma.
 pub fn resolve(layers: impl IntoIterator<Item = Layer>) -> Resolution {
     let mut layers: Vec<_> = layers.into_iter().collect();
     layers.sort_by_key(|layer| layer.source);
@@ -126,12 +125,6 @@ pub fn resolve(layers: impl IntoIterator<Item = Layer>) -> Resolution {
                 Err(error) => report(layer.source, &key, error),
             }
         }
-    }
-
-    if let Some((key, error)) = settings.custom_profile_issue() {
-        let source = origins.remove("profile.keymap").unwrap_or(Source::Default);
-        report(source, &key, error);
-        settings.profile.keymap = ProfileSettings::default().keymap;
     }
 
     Resolution {

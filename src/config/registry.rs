@@ -456,7 +456,7 @@ impl Settings {
         Ok(())
     }
 
-    /// Confere todas as regras, inclusive as que envolvem mais de uma chave.
+    /// Confere todas as chaves e as regras de `modes.layout`.
     /// Devolve as chaves inválidas com o motivo; vazio significa válido.
     pub fn validate(&self) -> Vec<(String, SettingError)> {
         let mut issues: Vec<_> = ENTRIES
@@ -478,19 +478,7 @@ impl Settings {
                 issues.push((key, SettingError::Duplicate));
             }
         }
-        if let Some(issue) = self.custom_profile_issue() {
-            issues.push(issue);
-        }
         issues
-    }
-
-    pub(super) fn custom_profile_issue(&self) -> Option<(String, SettingError)> {
-        (self.profile.keymap == Keymap::Custom && self.profile.custom_name.is_none()).then(|| {
-            (
-                "profile.custom-name".to_owned(),
-                SettingError::MissingCustomName,
-            )
-        })
     }
 
     fn region_visible(&self, mode: Mode, region: Region) -> bool {
