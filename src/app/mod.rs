@@ -22,7 +22,7 @@ pub use tabs::{SortKey, Tab};
 
 use crate::{
     cli::LaunchOptions,
-    config::{LoggingPolicy, Preferences},
+    config::{LoggingPolicy, Preferences, Settings},
     error::InitializationError,
     workspace::Workspace,
 };
@@ -54,6 +54,9 @@ pub struct Application {
     /// Seleção de lançamento. `preferences.mode` é o modo inicial e não
     /// acompanha trocas posteriores: o modo corrente é `state.mode()`.
     pub preferences: Preferences,
+    /// Configuração resolvida (F.1). O CLI vence `settings.startup` e
+    /// `settings.profile.keymap`; o resultado está em `preferences`.
+    pub settings: Settings,
     pub workspace: Workspace,
     pub logging: LoggingPolicy,
     /// Estado central; fonte do modo corrente após a inicialização.
@@ -67,20 +70,41 @@ impl Application {
 
     /// Variante de [`Application::new`] com sessão escolhida pelo chamador.
     ///
-    /// Ainda não há snapshot salvo para restaurar: o estado começa no modo já
-    /// resolvido em `preferences`. Quando a persistência existir, a restauração
-    /// deve chamar [`EditorState::restore`] com `options.mode` sem resolver, para
-    /// que o modo salvo vença o padrão e perca apenas para o CLI.
+    /// `defaults` substitui apenas modo, frontend e perfil da configuração
+    /// padrão. Para uma configuração completa, use [`Application::configured`].
     pub fn with_session(
         options: LaunchOptions,
         defaults: Preferences,
         logging: LoggingPolicy,
         session: SessionId,
     ) -> Self {
-        let preferences = defaults.resolve(&options);
+        let mut settings = Settings::default();
+        settings.startup.mode = defaults.mode;
+        settings.startup.frontend = defaults.presentation;
+        settings.profile.keymap = defaults.keymap;
+        Self::configured(options, settings, logging, session)
+    }
+
+    /// Monta a aplicação a partir de uma configuração já resolvida (F.2).
+    ///
+    /// Ainda não há snapshot salvo para restaurar: o estado começa no modo já
+    /// resolvido em `preferences`, com as regiões de `settings.modes.layout`.
+    /// Quando a persistência existir, a restauração deve chamar
+    /// [`EditorState::restore`] com `options.mode` sem resolver, para que o modo
+    /// salvo vença o padrão e perca apenas para o CLI.
+    pub fn configured(
+        options: LaunchOptions,
+        settings: Settings,
+        logging: LoggingPolicy,
+        session: SessionId,
+    ) -> Self {
+        let preferences = settings.preferences().resolve(&options);
+        let mut state = EditorState::new(session, preferences.mode);
+        state.apply_layout(&settings.modes.layout);
         Self {
-            state: EditorState::new(session, preferences.mode),
+            state,
             preferences,
+            settings,
             workspace: Workspace {
                 target: options.path,
             },

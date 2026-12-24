@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
 use rats_editor::{
-    app::{Application, IDENTITY},
+    app::{Application, IDENTITY, SessionId},
     cli::{self, Action},
-    config::{LoggingPolicy, Preferences},
+    config::{LoggingPolicy, Settings},
     error::AppError,
 };
 use std::{
@@ -31,8 +31,13 @@ fn execute(action: Action, output: &mut impl Write) -> Result<(), AppError> {
         Action::Help => writeln!(output, "{}", cli::HELP),
         Action::Version => writeln!(output, "{} {}", IDENTITY.executable, IDENTITY.version),
         Action::Launch(options) => {
-            let logging = LoggingPolicy::from_environment().map_err(AppError::Configuration)?;
-            let mut app = Application::new(options, Preferences::default(), logging);
+            // Sem arquivos ainda: a leitura da configuração do usuário e do
+            // workspace chega com a integração do rats-config.
+            let settings = Settings::default();
+            let logging = LoggingPolicy::from_environment_with(&settings.logging)
+                .map_err(AppError::Configuration)?;
+            let mut app =
+                Application::configured(options, settings, logging, SessionId::generate());
             return app.start().map_err(AppError::Initialization);
         }
     }

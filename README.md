@@ -24,6 +24,11 @@ recentes, e o contrato de leitura e salvamento com detecção de mudanças feita
 outros programas. O editor ainda não lê o disco: o adaptador de arquivos chega com
 os frontends.
 
+A Frente F acrescenta as configurações: nove seções tipadas com chaves estáveis e
+validação, resolvidas em camadas (padrão, usuário, workspace e CLI). Segurança e
+logging só mudam pela configuração do usuário. A leitura de arquivos de
+configuração chega com o `rats-config`.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
