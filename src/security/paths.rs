@@ -41,15 +41,16 @@ pub fn validate(path: &Path) -> Result<(), PathError> {
 ///
 /// Diferente de `to_string_lossy`, nada é perdido: bytes que não são UTF-8
 /// aparecem como `\xNN`, e caracteres de controle (quebras de linha, escapes de
-/// terminal) aparecem como `\u{NN}`, para que um nome de arquivo não forje
-/// linhas de log nem comandos de terminal. A barra invertida vira `\\`.
+/// terminal), de direção de texto e de largura zero aparecem como `\u{NN}`,
+/// para que um nome de arquivo não forje linhas de log, comandos de terminal
+/// nem uma extensão falsa. A barra invertida vira `\\`.
 pub fn display(path: &Path) -> String {
     let mut text = String::new();
     for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
         for c in chunk.valid().chars() {
             match c {
                 '\\' => text.push_str("\\\\"),
-                c if c.is_control() => {
+                c if needs_escape(c) => {
                     let _ = write!(text, "\\u{{{:x}}}", c as u32);
                 }
                 c => text.push(c),
@@ -60,4 +61,14 @@ pub fn display(path: &Path) -> String {
         }
     }
     text
+}
+
+/// Caracteres que podem esconder ou reordenar o texto exibido: controles,
+/// marcas e isolamentos de direção, e caracteres de largura zero.
+pub(crate) fn needs_escape(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
 }

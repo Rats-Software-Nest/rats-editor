@@ -2,19 +2,28 @@
 //!
 //! O editor decide; quem acessa o disco informa os fatos (`FileFacts`) e
 //! respeita a decisão. Abrir arquivos fora do workspace é normal num editor e
-//! continua permitido; o que a política controla é seguir links simbólicos para
-//! fora dele e abrir arquivos grandes sem aviso.
+//! continua permitido; o que a política controla é chegar a um arquivo de fora
+//! por um caminho de dentro do workspace (links simbólicos em qualquer
+//! componente) e abrir arquivos grandes sem aviso.
 
 use super::paths;
 use crate::{app::path::normalize, config::SecuritySettings, error::PathError};
 use std::path::{Path, PathBuf};
 
+/// Raiz do workspace: o caminho como foi aberto e o mesmo caminho com todos
+/// os links resolvidos (`fs::canonicalize`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRoot {
+    pub path: PathBuf,
+    pub resolved: PathBuf,
+}
+
 /// Fatos sobre um arquivo, coletados por quem acessa o disco.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFacts {
     pub size: u64,
-    /// Destino absoluto e resolvido, quando o caminho é um link simbólico.
-    pub symlink_target: Option<PathBuf>,
+    /// Caminho com todos os componentes resolvidos (`fs::canonicalize`).
+    pub resolved: PathBuf,
 }
 
 /// Motivo para pedir confirmação antes de prosseguir.
@@ -28,7 +37,7 @@ pub enum AccessConcern {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessDenial {
     InvalidPath(PathError),
-    /// Link simbólico que sai do workspace com
+    /// Caminho dentro do workspace que, resolvido, sai dele, com
     /// `security.follow-external-symlinks` desligado.
     ExternalSymlink,
 }
@@ -45,16 +54,21 @@ pub enum AccessDecision {
 /// Política derivada de [`SecuritySettings`] e da raiz do workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessPolicy {
-    workspace: Option<PathBuf>,
+    workspace: Option<WorkspaceRoot>,
     follow_external_symlinks: bool,
     large_file_limit: u64,
 }
 
 impl AccessPolicy {
-    /// `workspace` deve ser absoluto; um caminho relativo é ignorado.
-    pub fn new(settings: &SecuritySettings, workspace: Option<&Path>) -> Self {
+    /// Uma raiz com caminho relativo é ignorada.
+    pub fn new(settings: &SecuritySettings, workspace: Option<&WorkspaceRoot>) -> Self {
         Self {
-            workspace: workspace.filter(|p| p.is_absolute()).map(normalize),
+            workspace: workspace
+                .filter(|root| root.path.is_absolute() && root.resolved.is_absolute())
+                .map(|root| WorkspaceRoot {
+                    path: normalize(&root.path),
+                    resolved: normalize(&root.resolved),
+                }),
             follow_external_symlinks: settings.follow_external_symlinks,
             large_file_limit: u64::from(settings.large_file_limit_mib) * 1024 * 1024,
         }
@@ -65,17 +79,17 @@ impl AccessPolicy {
         self.large_file_limit
     }
 
-    /// O caminho está dentro do workspace, comparando caminhos normalizados.
-    /// Sem workspace, nada está dentro.
+    /// O caminho, como foi pedido, está dentro do workspace. A comparação é
+    /// lexical, com `.` e `..` resolvidos. Sem workspace, nada está dentro.
     pub fn inside_workspace(&self, path: &Path) -> bool {
         self.workspace
             .as_ref()
-            .is_some_and(|root| normalize(path).starts_with(root))
+            .is_some_and(|root| normalize(path).starts_with(&root.path))
     }
 
     /// Decide se um arquivo pode ser aberto.
     pub fn check_open(&self, path: &Path, facts: &FileFacts) -> AccessDecision {
-        if let Err(denial) = self.check_link(path, facts.symlink_target.as_deref()) {
+        if let Err(denial) = self.check_resolved(path, &facts.resolved) {
             return AccessDecision::Deny(denial);
         }
         if facts.size > self.large_file_limit {
@@ -87,24 +101,25 @@ impl AccessPolicy {
         AccessDecision::Allow
     }
 
-    /// Decide se um arquivo pode ser gravado. `symlink_target` é o destino
-    /// quando o caminho já existe como link.
-    pub fn check_save(&self, path: &Path, symlink_target: Option<&Path>) -> AccessDecision {
-        match self.check_link(path, symlink_target) {
+    /// Decide se um arquivo pode ser gravado. Para um arquivo que ainda não
+    /// existe, `resolved` é o diretório pai resolvido seguido do nome.
+    pub fn check_save(&self, path: &Path, resolved: &Path) -> AccessDecision {
+        match self.check_resolved(path, resolved) {
             Ok(()) => AccessDecision::Allow,
             Err(denial) => AccessDecision::Deny(denial),
         }
     }
 
-    fn check_link(&self, path: &Path, target: Option<&Path>) -> Result<(), AccessDenial> {
+    fn check_resolved(&self, path: &Path, resolved: &Path) -> Result<(), AccessDenial> {
         paths::validate(path).map_err(AccessDenial::InvalidPath)?;
-        let Some(target) = target else {
+        paths::validate(resolved).map_err(AccessDenial::InvalidPath)?;
+        let Some(root) = &self.workspace else {
             return Ok(());
         };
-        paths::validate(target).map_err(AccessDenial::InvalidPath)?;
-        // Um link dentro do workspace que aponta para fora dele é o caso
-        // perigoso: abrir algo do projeto leria ou gravaria fora dele.
-        let escapes = self.inside_workspace(path) && !self.inside_workspace(target);
+        // O caso perigoso é um caminho do projeto que, por um link em qualquer
+        // componente, leva para fora dele.
+        let escapes =
+            self.inside_workspace(path) && !normalize(resolved).starts_with(&root.resolved);
         if escapes && !self.follow_external_symlinks {
             return Err(AccessDenial::ExternalSymlink);
         }

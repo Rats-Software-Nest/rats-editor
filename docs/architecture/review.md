@@ -5,7 +5,7 @@ Revisão feita ao concluir as frentes A a H do plano independente, em 24/12/2026
 ## Estado
 
 O crate usa só a biblioteca padrão, `#![forbid(unsafe_code)]`, Rust 2024 e MSRV
-1.92. São 158 testes (unitários, de integração e do executável), e o CI roda
+1.92. São 161 testes (unitários, de integração e do executável), e o CI roda
 fmt, clippy com `-D warnings`, testes no stable e no 1.92, Sphinx e Rustdoc.
 
 | Módulo | Papel | Depende de |

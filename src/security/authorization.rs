@@ -60,7 +60,10 @@ impl Grant {
 }
 
 /// Registro de pedidos de autorização.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Não implementa `Clone`: uma cópia permitiria conceder o mesmo pedido duas
+/// vezes.
+#[derive(Debug)]
 pub struct Authorizer {
     processes: Permission,
     pending: Vec<(AuthorizationId, ExternalOperation)>,
@@ -86,6 +89,17 @@ impl Authorizer {
         let id = AuthorizationId(self.last_id);
         self.pending.push((id, operation));
         Authorization::Pending(id)
+    }
+
+    /// Aplica uma mudança de `security.external-processes`. Ao passar para
+    /// `deny`, pedidos de processo pendentes são descartados e não podem mais
+    /// ser concedidos.
+    pub fn set_process_permission(&mut self, permission: Permission) {
+        self.processes = permission;
+        if permission == Permission::Deny {
+            self.pending
+                .retain(|(_, operation)| operation.kind != OperationKind::Process);
+        }
     }
 
     /// Pedidos aguardando resposta, do mais antigo ao mais novo.

@@ -104,7 +104,7 @@ impl Redactor {
             .fields
             .iter()
             .take(MAX_FIELDS)
-            .map(|(name, field)| (*name, self.field(field)))
+            .map(|(name, field)| (*name, self.field(name, field)))
             .collect();
         if diagnostic.fields.len() > MAX_FIELDS {
             fields.push((
@@ -120,8 +120,15 @@ impl Redactor {
         }
     }
 
-    fn field(&self, field: &Field) -> String {
+    /// Campos de [`PATH_FIELDS`] são omitidos mesmo como texto quando caminhos
+    /// não podem ser registrados.
+    fn hides(&self, name: &str) -> bool {
+        !self.record_paths && PATH_FIELDS.contains(&name)
+    }
+
+    fn field(&self, name: &str, field: &Field) -> String {
         match field {
+            Field::Text(_) | Field::Integer(_) if self.hides(name) => REDACTED.to_owned(),
             Field::Text(text) => clean(text),
             Field::Integer(value) => value.to_string(),
             Field::Sensitive => REDACTED.to_owned(),
@@ -141,11 +148,14 @@ impl Redactor {
     }
 }
 
-/// Escapa caracteres de controle e limita o tamanho.
+/// Escapa a barra invertida e os caracteres de
+/// [`paths::display`](crate::security::paths::display), e limita o tamanho.
 fn clean(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        if c == '\\' {
+            escaped.push_str("\\\\");
+        } else if paths::needs_escape(c) {
             escaped.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             escaped.push(c);

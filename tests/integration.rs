@@ -15,7 +15,7 @@ use rats_editor::{
     modes::{Mode, Region},
     security::{
         AccessDecision, AccessPolicy, Authorization, Authorizer, ExternalOperation, FileFacts,
-        OperationKind,
+        OperationKind, WorkspaceRoot,
     },
     ui::{DialogKind, Focus, Interface, Level, PaletteAction, Part, Response},
 };
@@ -68,10 +68,14 @@ fn edit_and_close_flow_from_cli_to_interface() {
 
     // Abrir o arquivo do CLI, conferindo a política de acesso primeiro.
     let target = app.workspace.target.clone().unwrap();
-    let access = AccessPolicy::new(&app.settings.security, Some(Path::new("/p")));
+    let root = WorkspaceRoot {
+        path: "/p".into(),
+        resolved: "/p".into(),
+    };
+    let access = AccessPolicy::new(&app.settings.security, Some(&root));
     let facts = FileFacts {
         size: 12,
-        symlink_target: None,
+        resolved: target.clone(),
     };
     assert_eq!(access.check_open(&target, &facts), AccessDecision::Allow);
     let mut store = MemoryStore::new();

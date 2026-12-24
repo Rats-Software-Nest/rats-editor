@@ -17,7 +17,7 @@ use rats_editor::{
     modes::{Mode, Region},
     security::{
         AccessConcern, AccessDecision, AccessDenial, AccessPolicy, Authorization, Authorizer,
-        ExternalOperation, FileFacts, OperationKind, paths,
+        ExternalOperation, FileFacts, OperationKind, WorkspaceRoot, paths,
     },
     ui::PanelId,
 };
@@ -119,6 +119,16 @@ fn paths_are_redacted_unless_allowed() {
     assert_eq!(hidden.fields[1], ("token", REDACTED.to_owned()));
     assert_eq!(hidden.fields[2], ("attempt", "2".to_owned()));
 
+    // Campos de caminho são omitidos mesmo quando chegam como texto.
+    let as_text = Diagnostic::new(LogLevel::Info, "process.started", "ok")
+        .with("target", Field::Text("/home/ana/bin/fmt".into()));
+    let rendered = Redactor::new(false, None).render(&as_text);
+    assert_eq!(rendered.fields[0].1, REDACTED);
+    assert_eq!(
+        Redactor::new(true, None).render(&as_text).fields[0].1,
+        "/home/ana/bin/fmt"
+    );
+
     let shown = Redactor::new(true, Some(&home)).render(&diagnostic);
     assert_eq!(shown.fields[0].1, "~/segredo.txt");
     assert_eq!(shown.fields[1].1, REDACTED);
@@ -132,6 +142,10 @@ fn records_escape_control_characters_and_respect_limits() {
     }
     let record = Redactor::new(false, None).render(&diagnostic);
     assert_eq!(record.message, "linha\\u{a}forjada\\u{1b}[31m");
+    // Uma barra digitada não se confunde com um escape.
+    let typed =
+        Redactor::new(false, None).render(&Diagnostic::new(LogLevel::Info, "t.e", "foo\\u{a}bar"));
+    assert_eq!(typed.message, "foo\\\\u{a}bar");
     assert_eq!(record.fields.len(), MAX_FIELDS + 1);
     assert_eq!(
         record.fields[MAX_FIELDS],
@@ -232,6 +246,12 @@ fn display_escapes_control_and_backslash() {
     assert_eq!(paths::display(Path::new("/p/a b.rs")), "/p/a b.rs");
     assert_eq!(paths::display(Path::new("/p/a\nb")), "/p/a\\u{a}b");
     assert_eq!(paths::display(Path::new("/p/a\\b")), "/p/a\\\\b");
+    // Direção de texto e largura zero não escondem a extensão real.
+    assert_eq!(
+        paths::display(Path::new("/p/fatura\u{202E}fdp.exe")),
+        "/p/fatura\\u{202e}fdp.exe"
+    );
+    assert_eq!(paths::display(Path::new("/p/a\u{200B}b")), "/p/a\\u{200b}b");
 }
 
 #[cfg(unix)]
@@ -257,19 +277,26 @@ fn non_utf8_paths_survive_the_whole_flow() {
 
 // --- H.03 Acesso a arquivos ---
 
+fn root(path: &str, resolved: &str) -> WorkspaceRoot {
+    WorkspaceRoot {
+        path: PathBuf::from(path),
+        resolved: PathBuf::from(resolved),
+    }
+}
+
 fn policy(follow: bool) -> AccessPolicy {
     let settings = SecuritySettings {
         follow_external_symlinks: follow,
         large_file_limit_mib: 1,
         ..SecuritySettings::default()
     };
-    AccessPolicy::new(&settings, Some(Path::new("/p")))
+    AccessPolicy::new(&settings, Some(&root("/p", "/p")))
 }
 
-fn facts(size: u64, target: Option<&str>) -> FileFacts {
+fn facts(size: u64, resolved: &str) -> FileFacts {
     FileFacts {
         size,
-        symlink_target: target.map(PathBuf::from),
+        resolved: PathBuf::from(resolved),
     }
 }
 
@@ -277,50 +304,86 @@ fn facts(size: u64, target: Option<&str>) -> FileFacts {
 fn access_policy_decisions() {
     let strict = policy(false);
     let path = Path::new("/p/src/a.rs");
+    let here = "/p/src/a.rs";
     assert_eq!(
-        strict.check_open(path, &facts(10, None)),
+        strict.check_open(path, &facts(10, here)),
         AccessDecision::Allow
     );
     assert_eq!(
-        strict.check_open(path, &facts(2 * 1024 * 1024, None)),
+        strict.check_open(path, &facts(2 * 1024 * 1024, here)),
         AccessDecision::Confirm(AccessConcern::LargeFile {
             size: 2 * 1024 * 1024,
             limit: 1024 * 1024
         })
     );
     assert_eq!(
-        strict.check_open(path, &facts(10, Some("/etc/shadow"))),
+        strict.check_open(path, &facts(10, "/etc/shadow")),
         AccessDecision::Deny(AccessDenial::ExternalSymlink)
     );
     // `..` não engana a comparação com a raiz.
     assert_eq!(
-        strict.check_open(path, &facts(10, Some("/p/../etc/x"))),
+        strict.check_open(path, &facts(10, "/p/../etc/x")),
         AccessDecision::Deny(AccessDenial::ExternalSymlink)
     );
     assert_eq!(
-        strict.check_open(path, &facts(10, Some("/p/outro.rs"))),
+        strict.check_open(path, &facts(10, "/p/outro.rs")),
         AccessDecision::Allow
     );
-    // Abrir um arquivo de fora, sem link, continua permitido.
+    // Abrir um arquivo de fora, pelo caminho de fora, continua permitido.
     assert_eq!(
-        strict.check_open(Path::new("/etc/hosts"), &facts(10, None)),
+        strict.check_open(Path::new("/etc/hosts"), &facts(10, "/etc/hosts")),
         AccessDecision::Allow
     );
     assert_eq!(
-        strict.check_open(Path::new("rel.rs"), &facts(10, None)),
+        strict.check_open(Path::new("rel.rs"), &facts(10, here)),
         AccessDecision::Deny(AccessDenial::InvalidPath(PathError::Relative))
     );
     assert_eq!(
-        policy(true).check_open(path, &facts(10, Some("/etc/x"))),
+        policy(true).check_open(path, &facts(10, "/etc/x")),
         AccessDecision::Allow
     );
     assert_eq!(
-        strict.check_save(path, Some(Path::new("/tmp/x"))),
+        strict.check_save(path, Path::new("/tmp/x")),
         AccessDecision::Deny(AccessDenial::ExternalSymlink)
     );
-    assert_eq!(strict.check_save(path, None), AccessDecision::Allow);
+    assert_eq!(
+        strict.check_save(path, Path::new(here)),
+        AccessDecision::Allow
+    );
     assert!(strict.inside_workspace(Path::new("/p/./a")));
     assert!(!strict.inside_workspace(Path::new("/pq/a")));
+}
+
+#[test]
+fn symlinked_directories_cannot_escape_the_workspace() {
+    // /p/vendor -> /etc: o último componente é um arquivo comum.
+    let strict = policy(false);
+    assert_eq!(
+        strict.check_open(Path::new("/p/vendor/passwd"), &facts(10, "/etc/passwd")),
+        AccessDecision::Deny(AccessDenial::ExternalSymlink)
+    );
+    assert_eq!(
+        strict.check_save(Path::new("/p/vendor/novo"), Path::new("/etc/novo")),
+        AccessDecision::Deny(AccessDenial::ExternalSymlink)
+    );
+}
+
+#[test]
+fn a_symlinked_workspace_root_keeps_internal_links_working() {
+    // /home/u/proj -> /data/proj
+    let settings = SecuritySettings::default();
+    let linked = AccessPolicy::new(&settings, Some(&root("/home/u/proj", "/data/proj")));
+    assert_eq!(
+        linked.check_open(
+            Path::new("/home/u/proj/cur"),
+            &facts(10, "/data/proj/src/main.rs")
+        ),
+        AccessDecision::Allow
+    );
+    assert_eq!(
+        linked.check_open(Path::new("/home/u/proj/x"), &facts(10, "/data/outro/x")),
+        AccessDecision::Deny(AccessDenial::ExternalSymlink)
+    );
 }
 
 // --- H.04 Confirmação destrutiva ---
@@ -444,4 +507,28 @@ fn denied_processes_never_become_pending() {
     ));
     authorizer.cancel_all();
     assert_eq!(authorizer.pending().count(), 0);
+}
+
+#[test]
+fn switching_to_deny_drops_pending_process_requests() {
+    let mut authorizer = Authorizer::new(Permission::Ask);
+    let Authorization::Pending(id) = authorizer.request(process("rustfmt")) else {
+        panic!("esperava pedido");
+    };
+    let network = ExternalOperation {
+        kind: OperationKind::Network,
+        target: "api.exemplo".to_owned(),
+        purpose: "assistente".to_owned(),
+    };
+    assert!(matches!(
+        authorizer.request(network),
+        Authorization::Pending(_)
+    ));
+    authorizer.set_process_permission(Permission::Deny);
+    assert_eq!(
+        authorizer.grant(id).unwrap_err(),
+        AuthorizationError::UnknownRequest
+    );
+    assert_eq!(authorizer.pending().count(), 1);
+    assert_eq!(authorizer.request(process("make")), Authorization::Denied);
 }

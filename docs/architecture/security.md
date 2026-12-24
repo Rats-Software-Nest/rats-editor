@@ -24,8 +24,11 @@ digitados. Todos os erros são `Send + Sync + 'static`.
 - `Path` vira `[REDACTED]`, a menos que `logging.record-paths` esteja ligado.
   Nesse caso, caminhos dentro da pasta pessoal aparecem como `~/…`.
 - `Sensitive` é sempre `[REDACTED]`.
-- Caracteres de controle viram `\u{…}`, para que um texto não forje linhas de log
-  nem escapes de terminal.
+- Com `record-paths` desligado, os campos `path`, `target` e `workspace` são
+  omitidos mesmo quando chegam como texto.
+- A barra invertida vira `\\`. Caracteres de controle, de direção de texto e de
+  largura zero viram `\u{…}`. Assim um texto não forja linhas de log, escapes de
+  terminal nem uma extensão de arquivo falsa.
 - Textos com mais de 1024 caracteres são cortados com `…`. Acima de 16 campos, os
   demais são contados em `omitted_fields`.
 
@@ -60,24 +63,31 @@ que não são UTF-8 são aceitos. O editor preserva o caminho original de ponta 
 ponta: estado, abas, snapshot e busca por caminho.
 
 `security::paths::display` é a forma de mostrar um caminho sem perder nada. Bytes
-inválidos aparecem como `\xNN`, caracteres de controle como `\u{…}` e a barra
-invertida como `\\`. Nomes de documentos, títulos de abas e a paleta passaram a
+inválidos aparecem como `\xNN`. Caracteres de controle, de direção de texto
+(como U+202E, que inverte a ordem e pode esconder a extensão real) e de largura
+zero aparecem como `\u{…}`. A barra invertida aparece como `\\`. Nomes de documentos, títulos de abas e a paleta passaram a
 usar essa função no lugar de `to_string_lossy`, que trocava bytes por `�` e
 deixava dois arquivos diferentes com o mesmo nome na tela.
 
 ## Acesso a arquivos
 
-`AccessPolicy` vem das configurações de segurança e da raiz do workspace:
+`AccessPolicy` vem das configurações de segurança e da raiz do workspace
+(`WorkspaceRoot`, com o caminho aberto e o mesmo caminho resolvido). Quem acessa
+o disco informa, em `FileFacts`, o tamanho e o caminho com todos os componentes
+resolvidos (`fs::canonicalize`). Para um arquivo que ainda não existe, informa o
+diretório pai resolvido seguido do nome.
 
-- caminho inválido é recusado;
-- link simbólico dentro do workspace que aponta para fora dele é recusado, a menos
-  que `security.follow-external-symlinks` esteja ligado. A comparação usa caminhos
-  normalizados, então `..` não engana a regra;
-- arquivo acima de `security.large-file-limit-mib` pede confirmação;
-- abrir um arquivo de fora do workspace, sem link, continua permitido, porque é o
-  uso normal de um editor.
+- Caminho inválido é recusado.
+- Um caminho dentro do workspace que, resolvido, sai dele é recusado, a menos que
+  `security.follow-external-symlinks` esteja ligado. A regra pega links em
+  qualquer componente, como `/p/vendor -> /etc`, e `..` não a engana. Uma raiz que
+  é ela mesma um link continua funcionando, porque o destino é comparado com a
+  raiz resolvida.
+- Arquivo acima de `security.large-file-limit-mib` pede confirmação.
+- Abrir um arquivo de fora do workspace pelo caminho de fora continua permitido,
+  porque é o uso normal de um editor.
 
-`check_save` aplica as mesmas regras de caminho e de link antes de gravar.
+`check_save` aplica as mesmas regras de caminho antes de gravar.
 
 ## Confirmação destrutiva
 
@@ -93,8 +103,10 @@ diálogo é sempre o que cancela.
 `security.external-processes = deny`, pedidos de processo são recusados na hora.
 Com `ask`, e para a rede sempre, cada pedido fica pendente até o usuário
 responder. Uma autorização (`Grant`) vale para uma única execução: não pode ser
-copiada e é consumida ao ser usada. Responder de novo a um pedido já respondido é
-recusado. Não existe "permitir sempre". Como a Frente F já garante, um workspace
+copiada e é consumida ao ser usada. O próprio `Authorizer` também não pode ser
+copiado, para que um pedido não seja concedido duas vezes. Responder de novo a um
+pedido já respondido é recusado. Se a configuração mudar para `deny`,
+`set_process_permission` descarta os pedidos de processo pendentes. Não existe "permitir sempre". Como a Frente F já garante, um workspace
 não consegue mudar essa configuração.
 
 ## Testes
