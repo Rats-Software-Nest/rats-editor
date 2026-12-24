@@ -8,8 +8,9 @@
 use crate::{
     app::{DocumentId, EditorState},
     commands::{CommandId, CommandRegistry},
+    security::paths,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// O que a consulta procura, conforme o prefixo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,7 +208,7 @@ fn files(state: &EditorState) -> Vec<(String, PaletteItem)> {
         let detail = state
             .document(tab.id)
             .and_then(|d| d.path())
-            .map(|path| path.display().to_string())
+            .map(paths::display)
             .unwrap_or_else(|| "aberto".to_owned());
         let item = PaletteItem {
             label: tab.title.clone(),
@@ -223,14 +224,14 @@ fn files(state: &EditorState) -> Vec<(String, PaletteItem)> {
         .map(|path| {
             let name = path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+                .map(|name| paths::display(Path::new(name)))
+                .unwrap_or_else(|| paths::display(path));
             let item = PaletteItem {
                 label: name.clone(),
-                detail: format!("recente · {}", path.display()),
+                detail: format!("recente · {}", paths::display(path)),
                 action: PaletteAction::Open(path.clone()),
             };
-            (format!("{name} {}", path.display()), item)
+            (format!("{name} {}", paths::display(path)), item)
         });
     open.chain(recent).collect()
 }

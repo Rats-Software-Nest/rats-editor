@@ -33,6 +33,10 @@ A Frente G acrescenta a interface lógica que os frontends vão desenhar: painé
 foco, grupos de editores, notificações, diálogos, barra de status, paleta de
 comandos e explorador, com um contrato que diz o que mudou a cada atualização.
 
+A Frente H fecha o plano independente com segurança e qualidade: códigos de erro
+estáveis, logs sem dados sensíveis, caminhos não UTF-8 preservados, política de
+acesso a arquivos e autorização explícita para processos e rede.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.

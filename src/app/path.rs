@@ -59,7 +59,7 @@ pub fn tab_titles(paths: &[Option<&Path>]) -> Vec<Option<String>> {
 
     let mut titles: Vec<Option<String>> = names
         .iter()
-        .map(|name| name.as_ref().map(|n| n.to_string_lossy().into_owned()))
+        .map(|name| name.as_ref().map(|n| display(n)))
         .collect();
     for members in groups.values().filter(|members| members.len() > 1) {
         let parents: Vec<Vec<OsString>> = members
@@ -94,7 +94,7 @@ pub fn tab_titles(paths: &[Option<&Path>]) -> Vec<Option<String>> {
             let context: Vec<String> = parent[..depth.min(parent.len())]
                 .iter()
                 .rev()
-                .map(|c| c.to_string_lossy().into_owned())
+                .map(|c| display(c))
                 .collect();
             if let Some(title) = &mut titles[*member] {
                 title.push_str(" — ");
@@ -103,4 +103,9 @@ pub fn tab_titles(paths: &[Option<&Path>]) -> Vec<Option<String>> {
         }
     }
     titles
+}
+
+/// Texto sem perdas de um nome, escapando bytes que não são UTF-8 (H.06).
+fn display(name: &std::ffi::OsStr) -> String {
+    crate::security::paths::display(Path::new(name))
 }

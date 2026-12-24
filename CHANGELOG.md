@@ -28,3 +28,8 @@
   movimentação, notificações com limite, diálogos de confirmação com cancelar como padrão,
   barra de status, paleta com prefixos e busca aproximada, explorador sem acesso a disco e
   contrato de atualização por partes.
+- Frente H: códigos estáveis para todos os erros, diagnósticos com redação de caminhos e
+  valores sensíveis, contrato com o rats-logging, validação e exibição sem perdas de caminhos
+  (inclusive não UTF-8), política de acesso a arquivos (links externos e arquivos grandes),
+  autorização por operação para processos e rede, testes de segurança e de integração de ponta
+  a ponta, e revisão arquitetural.
