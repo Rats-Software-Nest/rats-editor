@@ -293,3 +293,184 @@ impl From<StateError> for UiError {
         Self::State(error)
     }
 }
+
+/// Código estável de um erro, para diagnósticos e logs (H.01).
+///
+/// O código identifica a categoria sem repetir dados do usuário. Ele segue o
+/// formato `área.motivo` usado nos eventos do `rats-logging`.
+pub trait ErrorCode {
+    fn code(&self) -> &'static str;
+}
+
+impl ErrorCode for ArgumentError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownOption { .. } => "argument.unknown-option",
+            Self::Conflict(_) => "argument.conflict",
+            Self::MissingValue(_) => "argument.missing-value",
+            Self::InvalidKeymap => "argument.invalid-keymap",
+            Self::ExtraPath => "argument.extra-path",
+        }
+    }
+}
+
+impl ErrorCode for ConfigurationError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::StateDirectoryUnavailable => "configuration.state-directory-unavailable",
+            Self::LogDirectoryNotAbsolute => "configuration.log-directory-not-absolute",
+        }
+    }
+}
+
+impl ErrorCode for InitializationError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::FrontendUnavailable(_) => "initialization.frontend-unavailable",
+            Self::State(error) => error.code(),
+        }
+    }
+}
+
+impl ErrorCode for StateError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Closed => "state.closed",
+            Self::AlreadyRunning => "state.already-running",
+            Self::UnknownDocument(_) => "state.unknown-document",
+            Self::InvalidLoadTransition(_) => "state.invalid-load-transition",
+            Self::DocumentNotReady(_) => "state.document-not-ready",
+            Self::FutureRevision(_) => "state.future-revision",
+            Self::NoPendingConfirmation => "state.no-pending-confirmation",
+            Self::StaleConfirmation => "state.stale-confirmation",
+            Self::RegionLocked(_) => "state.region-locked",
+            Self::AlreadyOpen(_) => "state.already-open",
+            Self::Untitled(_) => "state.untitled",
+            Self::ReadOnly(_) => "state.read-only",
+            Self::NoExternalChange(_) => "state.no-external-change",
+            Self::FileDeleted(_) => "state.file-deleted",
+        }
+    }
+}
+
+impl ErrorCode for AppError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Arguments(error) => error.code(),
+            Self::Configuration(error) => error.code(),
+            Self::Initialization(error) => error.code(),
+            Self::Execution(_) => "app.output-failed",
+        }
+    }
+}
+
+impl ErrorCode for SettingError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownKey => "setting.unknown-key",
+            Self::WrongType(_) => "setting.wrong-type",
+            Self::OutOfRange { .. } => "setting.out-of-range",
+            Self::UnknownChoice => "setting.unknown-choice",
+            Self::InvalidIdentifier => "setting.invalid-identifier",
+            Self::InvalidText => "setting.invalid-text",
+            Self::NotAbsolute => "setting.not-absolute",
+            Self::TooMany { .. } => "setting.too-many",
+            Self::Duplicate => "setting.duplicate",
+            Self::RegionLocked(_) => "setting.region-locked",
+            Self::UserOnly => "setting.user-only",
+        }
+    }
+}
+
+impl ErrorCode for UiError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::PanelUnavailable(_) => "ui.panel-unavailable",
+            Self::PanelHidden(_) => "ui.panel-hidden",
+            Self::UnknownGroup(_) => "ui.unknown-group",
+            Self::NotInGroup(..) => "ui.not-in-group",
+            Self::LastGroup => "ui.last-group",
+            Self::NoMessage => "ui.no-message",
+            Self::State(error) => error.code(),
+        }
+    }
+}
+
+impl ErrorCode for crate::commands::CommandError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownCommand(_) => "command.unknown",
+            Self::Unavailable(..) => "command.unavailable",
+            Self::MissingArgument(..) => "command.missing-argument",
+            Self::WrongArgumentKind(..) => "command.wrong-argument-kind",
+            Self::TooManyArguments(_) => "command.too-many-arguments",
+            Self::State(error) => error.code(),
+        }
+    }
+}
+
+impl ErrorCode for crate::app::store::StoreError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "store.not-found",
+            Self::PermissionDenied => "store.permission-denied",
+            Self::InvalidData => "store.invalid-data",
+            Self::Conflict(_) => "store.conflict",
+            Self::Other => "store.other",
+        }
+    }
+}
+
+/// Caminho que não pode ser entregue ao sistema de arquivos (H.05).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathError {
+    Relative,
+    ContainsNul,
+    TooLong,
+    ComponentTooLong,
+}
+
+impl fmt::Display for PathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Relative => "o caminho precisa ser absoluto",
+            Self::ContainsNul => "o caminho contém um byte nulo",
+            Self::TooLong => "o caminho passa de 4096 bytes",
+            Self::ComponentTooLong => "um nome do caminho passa de 255 bytes",
+        })
+    }
+}
+
+impl Error for PathError {}
+
+impl ErrorCode for PathError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Relative => "path.relative",
+            Self::ContainsNul => "path.contains-nul",
+            Self::TooLong => "path.too-long",
+            Self::ComponentTooLong => "path.component-too-long",
+        }
+    }
+}
+
+/// Resposta a um pedido de autorização que não existe mais (H.08).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthorizationError {
+    /// O pedido já foi respondido, cancelado ou nunca existiu.
+    UnknownRequest,
+}
+
+impl fmt::Display for AuthorizationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("o pedido de autorização não está mais pendente")
+    }
+}
+
+impl Error for AuthorizationError {}
+
+impl ErrorCode for AuthorizationError {
+    fn code(&self) -> &'static str {
+        "authorization.unknown-request"
+    }
+}

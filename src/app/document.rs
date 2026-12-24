@@ -139,7 +139,9 @@ impl DocumentState {
     /// Nome para exibição: o nome do arquivo ou `Sem nome N`.
     pub fn display_name(&self) -> String {
         match (&self.path, self.untitled) {
-            (Some(path), _) => path::file_name(path).to_string_lossy().into_owned(),
+            (Some(path), _) => {
+                crate::security::paths::display(std::path::Path::new(&path::file_name(path)))
+            }
             (None, Some(number)) => format!("Sem nome {number}"),
             (None, None) => String::from("Sem nome"),
         }
