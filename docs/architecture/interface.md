@@ -49,10 +49,11 @@ grupo.
 - Fechar um grupo passa ao vizinho os documentos que só ele exibia. O último grupo
   não pode ser fechado.
 
-Na sincronização, documentos fechados saem dos grupos, e um grupo esvaziado por
-isso é removido. Documentos novos entram no grupo ativo. Um grupo recém-criado e
-vazio continua existindo. Focar um grupo ativa no estado central o documento
-ativo desse grupo.
+Na sincronização, documentos fechados saem dos grupos e a aba vizinha assume
+onde eles eram ativos. Um grupo esvaziado por isso é removido. Documentos novos
+entram no grupo ativo. Um grupo recém-criado e vazio continua existindo. Se o
+documento ativo do estado só aparece em outro grupo, esse grupo se torna o ativo.
+Focar um grupo ativa no estado central o documento ativo desse grupo.
 
 ## Notificações
 
@@ -123,5 +124,8 @@ título, caminho, situação e os grupos que exibem o documento.
 3. Chama `take_changes()` e redesenha só as partes devolvidas (`Part`): layout,
    foco, abas, documentos, notificações, diálogo, status, paleta e explorador.
 
-Na primeira consulta todas as partes estão marcadas. Operações da própria
+Remover um grupo ou trocar o grupo ativo marca layout e foco. Com a paleta
+aberta, qualquer mudança no estado central marca a paleta, porque arquivos e
+comandos disponíveis dependem dele. Na primeira consulta todas as partes estão
+marcadas. Operações da própria
 interface, como notificar ou abrir a paleta, marcam suas partes na hora.

@@ -592,3 +592,104 @@ fn changes_report_only_what_moved() {
     ui.open_palette(">");
     assert!(ui.take_changes().contains(Part::Palette));
 }
+
+// --- Correções do code review ---
+
+#[test]
+fn refused_focus_group_changes_nothing() {
+    let mut state = running(Mode::Development);
+    let a = ready(&mut state, "/p/a.rs");
+    let mut ui = observed(&state);
+    let first = ui.groups().active();
+    let second = ui.split(Orientation::Horizontal);
+    assert_eq!(ui.groups().group(second).unwrap().active(), Some(a));
+    ui.focus_group(first, &mut state).unwrap();
+    ui.take_changes();
+
+    let mut closed = EditorState::new(SessionId::from_raw(2), Mode::Development);
+    closed.abort_startup().unwrap();
+    assert!(ui.focus_group(second, &mut closed).is_err());
+    assert_eq!(ui.groups().active(), first);
+    assert!(ui.take_changes().is_empty());
+}
+
+#[test]
+fn removing_a_group_marks_layout_and_focus() {
+    let mut state = running(Mode::Development);
+    ready(&mut state, "/p/a.rs");
+    let b = ready(&mut state, "/p/b.rs");
+    let mut ui = observed(&state);
+    let first = ui.groups().active();
+    let second = ui.split(Orientation::Horizontal);
+    ui.move_to_group(b, first, second, &state).unwrap();
+    ui.observe(&state);
+    ui.take_changes();
+
+    assert_eq!(state.request_close(b).unwrap(), Request::Completed);
+    ui.observe(&state);
+    let changes = ui.take_changes();
+    assert!(changes.contains(Part::Layout) && changes.contains(Part::Focus));
+    assert_eq!(ui.groups().active(), first);
+}
+
+#[test]
+fn closing_the_active_tab_of_a_group_selects_its_neighbour() {
+    let mut state = running(Mode::Development);
+    let docs: Vec<_> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|name| ready(&mut state, &format!("/p/{name}.rs")))
+        .collect();
+    let mut ui = observed(&state);
+    let first = ui.groups().active();
+    // O segundo grupo fica ativo; o primeiro guarda d como ativo.
+    ui.split(Orientation::Horizontal);
+    ui.show_in_group(docs[0], ui.groups().active(), &mut state)
+        .unwrap();
+    ui.observe(&state);
+    assert_eq!(ui.groups().group(first).unwrap().active(), Some(docs[3]));
+
+    assert_eq!(state.request_close(docs[3]).unwrap(), Request::Completed);
+    ui.observe(&state);
+    assert_eq!(ui.groups().group(first).unwrap().active(), Some(docs[2]));
+}
+
+#[test]
+fn activating_a_document_of_another_group_moves_the_active_group() {
+    let mut state = running(Mode::Development);
+    let a = ready(&mut state, "/p/a.rs");
+    let b = ready(&mut state, "/p/b.rs");
+    let mut ui = observed(&state);
+    let first = ui.groups().active();
+    let second = ui.split(Orientation::Horizontal);
+    ui.move_to_group(b, first, second, &state).unwrap();
+    ui.focus_group(first, &mut state).unwrap();
+    ui.observe(&state);
+    ui.take_changes();
+    assert_eq!(state.active(), Some(a));
+
+    state.activate(b).unwrap();
+    ui.observe(&state);
+    assert_eq!(ui.groups().active(), second);
+    assert!(ui.take_changes().contains(Part::Focus));
+}
+
+#[test]
+fn open_palette_is_redrawn_when_documents_change() {
+    let mut state = running(Mode::Development);
+    let mut ui = observed(&state);
+    ui.open_palette("");
+    ui.take_changes();
+    let a = ready(&mut state, "/p/a.rs");
+    ui.observe(&state);
+    assert!(ui.take_changes().contains(Part::Palette));
+
+    assert_eq!(state.request_close(a).unwrap(), Request::Completed);
+    ui.observe(&state);
+    assert!(ui.take_changes().contains(Part::Palette));
+
+    ui.close_palette();
+    ready(&mut state, "/p/b.rs");
+    ui.take_changes();
+    ui.observe(&state);
+    assert!(!ui.take_changes().contains(Part::Palette));
+}

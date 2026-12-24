@@ -18,7 +18,7 @@ mod status;
 
 pub use dialogs::{Button, Dialog, DialogKind, DialogQueue, Response};
 pub use explorer::{Entry, EntryKind, Explorer, Row};
-pub use groups::{EditorGroups, Group, GroupId, Orientation};
+pub use groups::{EditorGroups, Group, GroupId, Orientation, Synced};
 pub use notifications::{Level, NOTIFICATION_LIMIT, Notification, NotificationId, Notifications};
 pub use palette::{Palette, PaletteAction, PaletteItem, PaletteKind, fuzzy_score};
 pub use panels::{Dock, PanelId, PanelInfo, PanelSelection};
@@ -103,6 +103,7 @@ struct Observed {
     mode: Mode,
     regions: Regions,
     tabs: Vec<Tab>,
+    recent: Vec<PathBuf>,
     pending: Option<ConfirmationToken>,
 }
 
@@ -113,6 +114,7 @@ impl Observed {
             mode: state.mode(),
             regions: state.modes().visible_regions(state.mode()),
             tabs: state.tabs(),
+            recent: state.recent().to_vec(),
             pending: state.pending_confirmation().map(|c| c.token),
         }
     }
@@ -184,8 +186,22 @@ impl Interface {
                 }
             }
         }
-        if self.groups.sync(state) {
+        // Arquivos e comandos da paleta dependem do estado central.
+        if self.palette.is_some()
+            && (!changes.is_empty()
+                || self
+                    .observed
+                    .as_ref()
+                    .is_some_and(|before| before.recent != now.recent))
+        {
+            changes = changes.with(Part::Palette);
+        }
+        let synced = self.groups.sync(state);
+        if synced.tabs {
             changes = changes.union(Changes::of(&[Part::Tabs, Part::Documents]));
+        }
+        if synced.layout {
+            changes = changes.union(Changes::of(&[Part::Layout, Part::Focus, Part::Tabs]));
         }
         if let Focus::Panel(panel) = self.focus
             && !self.panels.is_visible(panel, state)
@@ -310,10 +326,11 @@ impl Interface {
     /// Torna um grupo ativo e, se ele tiver documento ativo, ativa-o também
     /// no estado central.
     pub fn focus_group(&mut self, id: GroupId, state: &mut EditorState) -> Result<(), UiError> {
-        self.groups.focus(id).ok_or(UiError::UnknownGroup(id))?;
-        if let Some(document) = self.groups.active_group().active() {
+        let group = self.groups.group(id).ok_or(UiError::UnknownGroup(id))?;
+        if let Some(document) = group.active() {
             state.activate(document)?;
         }
+        self.groups.focus(id).expect("grupo validado acima");
         self.focus = Focus::Editor;
         self.mark(Changes::of(&[Part::Tabs, Part::Focus, Part::Status]));
         Ok(())
@@ -331,7 +348,12 @@ impl Interface {
         self.groups
             .show(document, id, state)
             .expect("validado acima");
-        self.mark(Changes::of(&[Part::Tabs, Part::Documents]));
+        self.mark(Changes::of(&[
+            Part::Tabs,
+            Part::Documents,
+            Part::Focus,
+            Part::Status,
+        ]));
         Ok(())
     }
 

@@ -69,10 +69,11 @@ impl Group {
         self.active = Some(id);
     }
 
+    /// Tira um documento do grupo. `order` é uma ordem global que ainda contém
+    /// o documento; a aba seguinte (ou, no fim, a anterior) assume.
     fn remove(&mut self, id: DocumentId, order: &[DocumentId]) {
         self.documents.retain(|&other| other != id);
         if self.active == Some(id) {
-            // A aba vizinha na ordem global assume, como ao fechar uma aba.
             let position = order.iter().position(|&other| other == id).unwrap_or(0);
             let after = order[position..]
                 .iter()
@@ -98,6 +99,18 @@ pub struct EditorGroups {
     active: GroupId,
     orientation: Orientation,
     last_id: u32,
+    /// Ordem dos documentos na última sincronização, para achar a aba vizinha
+    /// de um documento que já saiu do estado.
+    known: Vec<DocumentId>,
+}
+
+/// O que uma sincronização mudou.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Synced {
+    /// Documentos ou documento ativo de algum grupo.
+    pub tabs: bool,
+    /// Grupos removidos ou grupo ativo trocado.
+    pub layout: bool,
 }
 
 impl Default for EditorGroups {
@@ -107,6 +120,7 @@ impl Default for EditorGroups {
             active: GroupId(1),
             orientation: Orientation::Horizontal,
             last_id: 1,
+            known: Vec::new(),
         }
     }
 }
@@ -158,16 +172,18 @@ impl EditorGroups {
         )
     }
 
-    /// Acompanha o estado central e devolve se algo mudou.
+    /// Acompanha o estado central e informa o que mudou.
     ///
-    /// Documentos fechados saem de todos os grupos; grupos que ficam vazios,
-    /// exceto o último, são removidos. Documentos que não estão em nenhum grupo
-    /// entram no grupo ativo. O documento ativo do estado passa a ser o ativo do
-    /// grupo ativo quando ele o exibe. Um grupo recém-criado e vazio continua
-    /// existindo.
-    pub fn sync(&mut self, state: &EditorState) -> bool {
+    /// Documentos fechados saem de todos os grupos, e a aba vizinha assume nos
+    /// grupos em que eram ativos. Um grupo esvaziado por isso é removido, exceto
+    /// o último; um grupo recém-criado e vazio continua existindo. Documentos
+    /// que não estão em nenhum grupo entram no grupo ativo. O documento ativo do
+    /// estado passa a ser o ativo de um grupo que o exibe, preferindo o grupo
+    /// ativo; se só outro grupo o exibe, esse grupo se torna o ativo.
+    pub fn sync(&mut self, state: &EditorState) -> Synced {
         let before = self.clone();
         let order: Vec<_> = state.documents().iter().map(|d| d.id()).collect();
+        let previous = std::mem::take(&mut self.known);
         let mut emptied = Vec::new();
         for group in &mut self.groups {
             let closed: Vec<_> = group
@@ -177,7 +193,7 @@ impl EditorGroups {
                 .filter(|id| !order.contains(id))
                 .collect();
             for &id in &closed {
-                group.remove(id, &order);
+                group.remove(id, &previous);
             }
             if !closed.is_empty() && group.documents.is_empty() {
                 emptied.push(group.id);
@@ -193,12 +209,21 @@ impl EditorGroups {
             }
         }
         if let Some(id) = state.active() {
-            let group = self.group_mut(self.active);
-            if group.contains(id) {
-                group.active = Some(id);
+            let target = if self.group_mut(self.active).contains(id) {
+                Some(self.active)
+            } else {
+                self.containing(id).first().copied()
+            };
+            if let Some(target) = target {
+                self.active = target;
+                self.group_mut(target).active = Some(id);
             }
         }
-        *self != before
+        self.known = order;
+        Synced {
+            tabs: self.groups != before.groups,
+            layout: self.groups.len() != before.groups.len() || self.active != before.active,
+        }
     }
 
     /// Torna um grupo ativo.
