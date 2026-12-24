@@ -23,3 +23,8 @@
   aparência, texto, salvamento, segurança e logging), chaves estáveis com validação,
   camadas padrão, usuário, workspace e lançamento resolvidas em memória, segurança e logging
   restritos ao usuário, e política de logs com nível, retenção e proteção de caminhos.
+- Frente G: interface lógica com doze painéis em três áreas, visibilidade por modo e
+  capacidade, foco com prioridade para diálogos e paleta, grupos de editores com divisão e
+  movimentação, notificações com limite, diálogos de confirmação com cancelar como padrão,
+  barra de status, paleta com prefixos e busca aproximada, explorador sem acesso a disco e
+  contrato de atualização por partes.
