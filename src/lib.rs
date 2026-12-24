@@ -10,4 +10,5 @@ pub mod error;
 pub mod frontend;
 pub mod keymap;
 pub mod modes;
+pub mod ui;
 pub mod workspace;

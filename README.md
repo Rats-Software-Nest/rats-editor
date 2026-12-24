@@ -29,6 +29,10 @@ validação, resolvidas em camadas (padrão, usuário, workspace e CLI). Seguran
 logging só mudam pela configuração do usuário. A leitura de arquivos de
 configuração chega com o `rats-config`.
 
+A Frente G acrescenta a interface lógica que os frontends vão desenhar: painéis,
+foco, grupos de editores, notificações, diálogos, barra de status, paleta de
+comandos e explorador, com um contrato que diz o que mudou a cada atualização.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
