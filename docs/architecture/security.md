@@ -82,7 +82,7 @@ diretório pai resolvido seguido do nome.
   `security.follow-external-symlinks` esteja ligado. A regra pega links em
   qualquer componente, como `/p/vendor -> /etc`, e `..` não a engana. Uma raiz que
   é ela mesma um link continua funcionando, porque o destino é comparado com a
-  raiz resolvida.
+  raiz resolvida, e caminhos pela raiz resolvida também contam como de dentro.
 - Arquivo acima de `security.large-file-limit-mib` pede confirmação.
 - Abrir um arquivo de fora do workspace pelo caminho de fora continua permitido,
   porque é o uso normal de um editor.

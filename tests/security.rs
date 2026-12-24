@@ -384,6 +384,14 @@ fn a_symlinked_workspace_root_keeps_internal_links_working() {
         linked.check_open(Path::new("/home/u/proj/x"), &facts(10, "/data/outro/x")),
         AccessDecision::Deny(AccessDenial::ExternalSymlink)
     );
+    // Pela raiz resolvida também é dentro do workspace.
+    assert_eq!(
+        linked.check_open(
+            Path::new("/data/proj/vendor/passwd"),
+            &facts(10, "/etc/passwd")
+        ),
+        AccessDecision::Deny(AccessDenial::ExternalSymlink)
+    );
 }
 
 // --- H.04 Confirmação destrutiva ---

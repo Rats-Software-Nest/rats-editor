@@ -79,12 +79,14 @@ impl AccessPolicy {
         self.large_file_limit
     }
 
-    /// O caminho, como foi pedido, está dentro do workspace. A comparação é
-    /// lexical, com `.` e `..` resolvidos. Sem workspace, nada está dentro.
+    /// O caminho, como foi pedido, está dentro do workspace, alcançado pela
+    /// raiz aberta ou pela raiz resolvida. A comparação é lexical, com `.` e
+    /// `..` resolvidos. Sem workspace, nada está dentro.
     pub fn inside_workspace(&self, path: &Path) -> bool {
+        let path = normalize(path);
         self.workspace
             .as_ref()
-            .is_some_and(|root| normalize(path).starts_with(&root.path))
+            .is_some_and(|root| path.starts_with(&root.path) || path.starts_with(&root.resolved))
     }
 
     /// Decide se um arquivo pode ser aberto.
