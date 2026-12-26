@@ -7,6 +7,12 @@
   caminhos lexicais em módulos de base, erros definidos em cada módulo e `AppError` no
   executável, sem ciclos entre módulos. O CI confere as fronteiras com
   `scripts/check-crates.sh`. A biblioteca passou de `rats_editor` para `rte_core`.
+- Frente J: motor de texto `rte-text` com buffer sobre a `ropey` atrás do trait
+  `TextStorage`, fronteiras de grafema, largura de exibição com tabulação, posições,
+  cursor e seleção com coluna lembrada, inserir, apagar, nova linha com recuo,
+  recuar, duplicar e mover linhas, desfazer e refazer com agrupamento e marca de
+  texto salvo, busca e substituição literal, fim de linha preservado e ajustes ao
+  salvar. Testes de propriedade e medições com arquivos de 1 MB e 50 MB.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.
