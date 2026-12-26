@@ -8,7 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 deps() {
-    cargo tree --locked -p "$1" --edges normal,build --prefix none --format '{p}' \
+    cargo tree --locked -p "$1" --target all --all-features --edges normal,build \
+        --prefix none --format '{p}' \
         | awk 'NR > 1 { print $1 }' | sort -u
 }
 
