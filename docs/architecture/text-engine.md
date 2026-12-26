@@ -34,10 +34,13 @@ integração).
   próximo movimento horizontal ou edição.
 - **Início da linha** alterna entre o primeiro caractere que não é espaço e a coluna
   zero.
-- **Fim de linha:** o mais frequente no arquivo vira o do buffer; sem linhas, vale
-  `text.line-ending`. Internamente as linhas terminam em `\n`, e `\r\n` colado
-  vira `\n`. Ao salvar, o fim de linha do buffer é reaplicado. Um arquivo que
-  misturava os dois é salvo com um só, e `had_mixed_line_endings` avisa isso.
+- **Fim de linha:** o mais frequente no arquivo (`\n`, `\r\n` ou `\r` sozinho)
+  vira o do buffer; sem linhas, vale `text.line-ending`. Internamente todas as
+  quebras, inclusive o `\r` sozinho, viram `\n`, e o mesmo vale para texto colado
+  e para a busca. Ao salvar, o fim de linha do buffer é reaplicado. Um arquivo que
+  misturava tipos é salvo com um só, e `had_mixed_line_endings` avisa isso. Tratar
+  o `\r` sozinho como quebra evita que ele grude num `\n` e vire um `\r\n` novo
+  no arquivo salvo.
 - **Histórico:** digitação contínua e Backspaces seguidos formam uma entrada só.
   O grupo fecha quando o cursor se move, ao trocar de tipo de edição, numa nova
   linha e ao salvar. Desfazer restaura a seleção de antes da edição.
@@ -47,7 +50,7 @@ integração).
   diferenciar caixa, a comparação usa a minúscula Unicode de cada caractere.
   Expressões regulares ficam para uma etapa seguinte.
 - **Ajustes ao salvar** (`trim_trailing_whitespace`, `insert_final_newline`) entram
-  no histórico como uma edição, para poderem ser desfeitos.
+  no histórico como uma única edição, desfeita num passo só.
 
 ## Ligação com o restante do editor
 

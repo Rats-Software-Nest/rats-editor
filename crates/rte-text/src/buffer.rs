@@ -51,8 +51,8 @@ impl<S: TextStorage> Buffer<S> {
     /// Buffer com o conteúdo de um arquivo.
     ///
     /// O fim de linha mais frequente vira o do buffer; sem linhas, vale
-    /// `fallback` (a configuração `text.line-ending`). Um `\r` sozinho é mantido
-    /// como conteúdo.
+    /// `fallback` (a configuração `text.line-ending`). Todas as quebras,
+    /// inclusive `\r` sozinho, viram `\n` internamente.
     pub fn from_text(text: &str, fallback: LineEnding) -> Self {
         let detected = line_ending::detect(text, fallback);
         Self {
@@ -77,8 +77,8 @@ impl<S: TextStorage> Buffer<S> {
         }
     }
 
-    /// O arquivo original misturava `\n` e `\r\n`; ao salvar, todos viram
-    /// [`Buffer::line_ending`].
+    /// O arquivo original misturava tipos de fim de linha; ao salvar, todos
+    /// viram [`Buffer::line_ending`].
     pub fn had_mixed_line_endings(&self) -> bool {
         self.mixed_line_endings
     }
@@ -139,6 +139,15 @@ impl<S: TextStorage> Buffer<S> {
         self.text.slice(range)
     }
 
+    /// Maior fronteira de caractere que não passa do byte nem do fim do texto.
+    pub fn floor_char_boundary(&self, byte: usize) -> usize {
+        let mut byte = byte.min(self.len_bytes());
+        while !self.text.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        byte
+    }
+
     /// Linha que contém o byte.
     pub fn byte_to_line(&self, byte: usize) -> usize {
         self.text.byte_to_line(byte.min(self.len_bytes()))
@@ -147,7 +156,7 @@ impl<S: TextStorage> Buffer<S> {
     /// Posição do byte. Bytes no meio de um grafema contam o grafema inteiro
     /// antes deles.
     pub fn position_of(&self, byte: usize) -> Position {
-        let byte = byte.min(self.len_bytes());
+        let byte = self.floor_char_boundary(byte);
         let line = self.byte_to_line(byte);
         let range = self.line_range(line);
         let text = self.text.slice(range.start..byte.min(range.end));
@@ -166,7 +175,7 @@ impl<S: TextStorage> Buffer<S> {
 
     /// Coluna de tela do byte, com tabulações expandidas.
     pub fn visual_column(&self, byte: usize, tab_width: usize) -> usize {
-        let byte = byte.min(self.len_bytes());
+        let byte = self.floor_char_boundary(byte);
         let range = self.line_range(self.byte_to_line(byte));
         let text = self.text.slice(range.start..byte.min(range.end));
         unicode::display_width(&text, tab_width)
@@ -189,7 +198,7 @@ impl<S: TextStorage> Buffer<S> {
         range.end
     }
 
-    /// Aplica uma alteração. O editor já entrega o texto inserido sem `\r\n`.
+    /// Aplica uma alteração. O editor já entrega o texto inserido sem `\r`.
     pub(crate) fn apply(&mut self, change: &Change) {
         let end = change.start + change.removed.len();
         debug_assert_eq!(self.text.slice(change.start..end), change.removed);
@@ -228,6 +237,12 @@ mod tests {
         assert_eq!(buffer.byte_of(Position::new(1, 9)), 7);
         assert_eq!(buffer.byte_of(Position::new(9, 0)), 8);
         assert_eq!(buffer.line_range(2), 8..8);
+        assert_eq!(
+            buffer.position_of(5),
+            Position::new(1, 1),
+            "meio do acento combinante"
+        );
+        assert_eq!(buffer.visual_column(5, 4), 1);
     }
 
     #[test]

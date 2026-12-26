@@ -450,10 +450,11 @@ impl<S: TextStorage> TextEditor<S> {
         direction: Direction,
     ) -> Option<Range<usize>> {
         let text = self.buffer.text();
+        let query = line_ending::normalize(query);
         let range = self.selection.range();
         let found = match direction {
-            Direction::Forward => search::find_next(&text, query, range.end, options),
-            Direction::Backward => search::find_previous(&text, query, range.start, options),
+            Direction::Forward => search::find_next(&text, &query, range.end, options),
+            Direction::Backward => search::find_previous(&text, &query, range.start, options),
         }?;
         self.set_selection(Selection::new(found.start, found.end));
         Some(found)
@@ -463,7 +464,7 @@ impl<S: TextStorage> TextEditor<S> {
     /// Devolve quantos foram substituídos.
     pub fn replace_all(&mut self, query: &str, replacement: &str, options: SearchOptions) -> usize {
         let text = self.buffer.text();
-        let found = search::find_all(&text, query, options);
+        let found = search::find_all(&text, &line_ending::normalize(query), options);
         let replacement = line_ending::normalize(replacement);
         let mut transaction = Transaction::new();
         for range in found.iter().rev() {
@@ -483,12 +484,14 @@ impl<S: TextStorage> TextEditor<S> {
     /// o texto a gravar, com o fim de linha do buffer.
     pub fn prepare_save(&mut self, options: SaveOptions) -> String {
         let mut transaction = Transaction::new();
+        let mut removed = 0;
         if options.trim_trailing_whitespace {
             for line in (0..self.buffer.len_lines()).rev() {
                 let range = self.buffer.line_range(line);
                 let text = self.buffer.slice(range.clone());
                 let kept = text.trim_end_matches([' ', '\t']).len();
                 if kept < text.len() {
+                    removed += text.len() - kept;
                     transaction.push(Change {
                         start: range.start + kept,
                         removed: text[kept..].to_owned(),
@@ -497,19 +500,23 @@ impl<S: TextStorage> TextEditor<S> {
                 }
             }
         }
-        self.commit_mapped(transaction);
-        if options.insert_final_newline
-            && !self.buffer.is_empty()
-            && !self.buffer.text().ends_with('\n')
-        {
-            let end = self.buffer.len_bytes();
-            let selection = self.selection;
-            self.commit(
-                Transaction::single(Change::insert(end, "\n")),
-                selection,
-                EditKind::Other,
-            );
+        // Aparar não remove quebras de linha, então o último caractere só muda
+        // se a última linha inteira for de espaços.
+        let trimmed_len = self.buffer.len_bytes() - removed;
+        if options.insert_final_newline && trimmed_len > 0 {
+            let last = self.buffer.line_range(self.buffer.len_lines() - 1);
+            let last_is_blank = self
+                .buffer
+                .slice(last.clone())
+                .trim_matches([' ', '\t'])
+                .is_empty();
+            let ends_with_newline =
+                last.is_empty() || (last_is_blank && options.trim_trailing_whitespace);
+            if !ends_with_newline {
+                transaction.push(Change::insert(trimmed_len, "\n"));
+            }
         }
+        self.commit_mapped(transaction);
         self.buffer.serialize()
     }
 
@@ -517,10 +524,7 @@ impl<S: TextStorage> TextEditor<S> {
 
     fn snap(&self, byte: usize) -> usize {
         let text = self.buffer.storage();
-        let mut byte = byte.min(self.buffer.len_bytes());
-        while !text.is_char_boundary(byte) {
-            byte -= 1;
-        }
+        let byte = self.buffer.floor_char_boundary(byte);
         if is_grapheme_boundary(text, byte) {
             byte
         } else {

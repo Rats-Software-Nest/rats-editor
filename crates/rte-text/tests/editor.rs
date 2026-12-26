@@ -228,7 +228,41 @@ fn save_adjustments_are_undoable_and_keep_line_endings() {
     assert!(!e.is_modified());
     e.undo();
     assert!(e.is_modified());
+    assert_eq!(e.text(), "a  \nb\t", "um só passo desfaz os ajustes");
+    let mut blank = editor("a\n  ");
+    assert_eq!(
+        blank.prepare_save(SaveOptions {
+            trim_trailing_whitespace: true,
+            insert_final_newline: true,
+        }),
+        "a\n"
+    );
+    let mut only_spaces = editor("   ");
+    let saved = only_spaces.prepare_save(SaveOptions {
+        trim_trailing_whitespace: true,
+        insert_final_newline: true,
+    });
+    assert_eq!(saved, "");
+}
+
+#[test]
+fn lone_carriage_returns_become_line_breaks() {
+    let mut e = at("a\r|b");
     assert_eq!(e.text(), "a\nb");
+    assert_eq!(e.buffer().line_ending(), LineEnding::Cr);
+    e.newline();
+    assert_eq!(e.buffer().serialize(), "a\r\rb");
+}
+
+#[test]
+fn searching_with_windows_line_breaks() {
+    let mut e = editor("foo\nbar");
+    let options = SearchOptions::default();
+    assert_eq!(
+        e.find("foo\r\nbar", options, Direction::Forward),
+        Some(0..7)
+    );
+    assert_eq!(e.replace_all("foo\r\nbar", "x", options), 1);
 }
 
 #[test]
