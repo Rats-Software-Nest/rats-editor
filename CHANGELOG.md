@@ -2,6 +2,11 @@
 
 ## Em desenvolvimento — 0.1.0-alpha.1
 
+- I.00: workspace com os crates `rte-core` (núcleo só com a biblioteca padrão),
+  `rte-text` (motor de texto, ainda vazio) e `rats-editor` (binário `rte`). Identificação e
+  caminhos lexicais em módulos de base, erros definidos em cada módulo e `AppError` no
+  executável, sem ciclos entre módulos. O CI confere as fronteiras com
+  `scripts/check-crates.sh`. A biblioteca passou de `rats_editor` para `rte_core`.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.

@@ -1,0 +1,12 @@
+[package]
+name = "rte-core"
+description = "Núcleo do rats-editor: estado, modos, comandos, configurações, interface lógica e segurança (só std)"
+categories = ["text-editors"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# O núcleo não tem dependências: o CI confere isso (scripts/check-crates.sh).
+[dependencies]

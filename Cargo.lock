@@ -5,3 +5,14 @@ version = 4
 [[package]]
 name = "rats-editor"
 version = "0.1.0-alpha.1"
+dependencies = [
+ "rte-core",
+]
+
+[[package]]
+name = "rte-core"
+version = "0.1.0-alpha.1"
+
+[[package]]
+name = "rte-text"
+version = "0.1.0-alpha.1"

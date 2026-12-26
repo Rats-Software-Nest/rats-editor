@@ -1,0 +1,13 @@
+[package]
+name = "rte-text"
+description = "Motor de texto simples do rats-editor: buffer, Unicode, cursor, seleção e histórico"
+categories = ["text-editors", "text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Não pode depender de rte-core nem do rats-editor: o crate deve poder virar
+# biblioteca compartilhada só mudando de repositório (scripts/check-crates.sh).
+[dependencies]

@@ -47,6 +47,7 @@ dependem da integração futura com `rats-logging`.
 ## API Rust
 
 <ul>
-<li><a href="../rustdoc/rats_editor/index.html">Biblioteca <code>rats_editor</code></a></li>
+<li><a href="../rustdoc/rte_core/index.html">Núcleo <code>rte_core</code></a></li>
+<li><a href="../rustdoc/rte_text/index.html">Motor de texto <code>rte_text</code></a></li>
 <li><a href="../rustdoc/rte/index.html">Binário <code>rte</code></a></li>
 </ul>
