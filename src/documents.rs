@@ -169,6 +169,13 @@ impl Texts {
         id: DocumentId,
         path: impl Into<std::path::PathBuf>,
     ) -> Result<SaveOutcome, StateError> {
+        let path = path.into();
+        // As recusas do estado vêm antes dos ajustes de salvamento.
+        match state.find_path(&path) {
+            Some(other) if other == id => return self.save(state, store, id),
+            Some(other) => return Err(StateError::AlreadyOpen(other)),
+            None => {}
+        }
         let (bytes, revision) = self.prepare(state, id)?;
         let outcome = state.save_as(store, id, path, &bytes, revision)?;
         self.finish(id, outcome);
@@ -466,8 +473,18 @@ mod tests {
         assert_eq!(texts.get(untitled).unwrap().editor.text(), "novo");
         assert_eq!(state.document(untitled).unwrap().revision(), revision);
 
-        // Documento voltando a carregar: a edição é recusada antes de aplicar.
+        // Salvar como sobre um documento aberto é recusado sem mudar o texto.
         let id = open(&mut state, &mut texts, &path);
+        assert_eq!(
+            texts
+                .save_as(&mut state, &mut FsStore::new(), untitled, &path)
+                .unwrap_err(),
+            StateError::AlreadyOpen(id)
+        );
+        assert_eq!(texts.get(untitled).unwrap().editor.text(), "novo");
+        assert_eq!(state.document(untitled).unwrap().revision(), revision);
+
+        // Documento voltando a carregar: a edição é recusada antes de aplicar.
         fs::write(&path, "outro programa").unwrap();
         state.check_external(&mut FsStore::new()).unwrap();
         texts
