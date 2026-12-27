@@ -13,14 +13,14 @@ pub mod text;
 use crate::{
     documents::Texts,
     platform::{
-        Directories, FsStore,
+        Directories, FsStore, access,
         external::ExternalChecks,
         session_file::{save_recent, save_session},
         startup::{self, Opened},
         workspace::list_children,
     },
 };
-use keys::{Action, Motion};
+use keys::{Action, Edit, Motion};
 use rats_core::{AppInfo, Application as CoreApplication, Update};
 use rats_input::{Event as Input, KeyState, Mouse};
 use rats_runtime::{Event, Runtime, View};
@@ -28,11 +28,11 @@ use rats_theme::Theme;
 use rats_widgets::ColorDepth;
 use rte_core::{
     app::{
-        Application, ConfirmationToken, Decision, DocumentId, IDENTITY, Lifecycle, LoadState,
-        SessionSnapshot,
+        Application, ConfirmationToken, Decision, DocumentId, ExternalResolution, IDENTITY,
+        Lifecycle, LoadState, Request, SaveFailure, SaveOutcome, SessionSnapshot, StateError,
     },
     commands::{CommandRegistry, Invocation, Outcome, ids},
-    security::AccessPolicy,
+    security::{AccessDecision, AccessPolicy},
     ui::{Explorer, Focus, Interface, Level, NotificationId, PanelId},
 };
 use std::{
@@ -63,8 +63,18 @@ pub fn run(viewer: Viewer) -> io::Result<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pending {
     token: ConfirmationToken,
-    /// Repetir o comando confirma o descarte.
-    command: Invocation,
+    /// Repetir a ação que pediu a confirmação confirma o descarte.
+    trigger: Action,
+}
+
+/// Pergunta de uma linha na linha de avisos (por enquanto, "Salvar como").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Prompt {
+    pub label: &'static str,
+    pub input: String,
+    document: DocumentId,
+    /// Destino existente cuja substituição o próximo Enter confirma.
+    replace: Option<PathBuf>,
 }
 
 /// Estado do frontend de terminal.
@@ -85,6 +95,10 @@ pub struct Viewer {
     /// Linhas e colunas da área de texto no último desenho.
     viewport: Cell<(usize, usize)>,
     pending: Option<Pending>,
+    pub(crate) prompt: Option<Prompt>,
+    /// Ignora a repetição da tecla que fechou a pergunta, para Enter segurado
+    /// não virar novas linhas no documento.
+    swallow_repeat: bool,
     message: Option<String>,
     /// Sessão capturada antes de sair, que fecha os documentos.
     closing: Option<SessionSnapshot>,
@@ -128,6 +142,8 @@ impl Viewer {
             scroll: HashMap::new(),
             viewport: Cell::new((20, 80)),
             pending: None,
+            prompt: None,
+            swallow_repeat: false,
             message: None,
             closing: None,
             entries: Vec::new(),
@@ -179,12 +195,15 @@ impl Viewer {
     fn handle(&mut self, input: Input) -> Update {
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
-                match keys::classic(chord) {
-                    // Comandos só no toque: segurar Ctrl+Q não pode confirmar
-                    // o descarte que o primeiro toque pediu.
-                    Some(Action::Command(_)) if state == KeyState::Repeat => {}
-                    Some(action) => self.act(action),
-                    None => {}
+                if state == KeyState::Press {
+                    self.swallow_repeat = false;
+                } else if self.swallow_repeat {
+                    return Update::Idle;
+                }
+                if self.prompt.is_some() {
+                    self.prompt_key(chord);
+                } else if let Some(action) = keys::classic(chord) {
+                    self.act(action, state == KeyState::Repeat);
                 }
                 Update::Draw
             }
@@ -204,24 +223,36 @@ impl Viewer {
         }
     }
 
-    fn act(&mut self, action: Action) {
+    fn act(&mut self, action: Action, repeat: bool) {
+        if repeat && self.pending.as_ref().is_some_and(|p| p.trigger == action) {
+            // Segurar o atalho não confirma nem cancela o pedido.
+            return;
+        }
         self.message = None;
-        // A confirmação vale só para o atalho seguinte: qualquer outra ação a
+        // A confirmação vale só para a ação seguinte: repetir a ação que a pediu
+        // (num novo toque, nunca por tecla segurada) descarta; qualquer outra a
         // cancela, para o aviso nunca sumir com o descarte ainda armado.
-        if !matches!(action, Action::Command(_)) {
-            let had_pending = self.pending.is_some();
-            self.cancel_pending();
-            if had_pending && matches!(action, Action::Escape) {
+        if let Some(pending) = self.pending.take() {
+            if pending.trigger == action && !repeat {
+                self.confirm_discard(pending.token);
+                return;
+            }
+            let _ = self.app.state.confirm(pending.token, Decision::Cancel);
+            if action == Action::Escape {
                 return;
             }
         }
-        // Explorador sem espaço na tela não fica com o foco.
-        if !self.explorer_fits()
-            && matches!(
-                self.interface.focus(&self.app.state),
-                Focus::Panel(PanelId::Explorer)
+        // Tecla segurada repete só digitação, apagar e movimentos.
+        if repeat
+            && !matches!(
+                action,
+                Action::Edit(_) | Action::Move { .. } | Action::Enter
             )
         {
+            return;
+        }
+        // Explorador sem espaço na tela não fica com o foco.
+        if !self.explorer_fits() && self.explorer_focused() {
             self.interface.focus_editor();
         }
         match action {
@@ -235,7 +266,259 @@ impl Viewer {
                 }
                 self.interface.focus_editor();
             }
-            Action::Enter => self.explorer_enter(),
+            Action::Enter if self.explorer_focused() => self.explorer_enter(),
+            Action::Enter => self.edit(Edit::Insert('\n')),
+            Action::Edit(edit) => self.edit(edit),
+            Action::Save => self.save(),
+            Action::NewDocument => self.new_document(),
+            Action::Reload => self.resolve_external(ExternalResolution::Reload),
+            Action::KeepMine => self.resolve_external(ExternalResolution::KeepMine),
+        }
+    }
+
+    fn explorer_focused(&self) -> bool {
+        matches!(
+            self.interface.focus(&self.app.state),
+            Focus::Panel(PanelId::Explorer)
+        )
+    }
+
+    /// Aplica uma edição ao documento ativo e mantém o cursor visível.
+    fn edit(&mut self, edit: Edit) {
+        if self.explorer_focused() {
+            return;
+        }
+        let Some(id) = self.app.state.active() else {
+            return;
+        };
+        let result = self
+            .texts
+            .edit(&mut self.app.state, id, |editor| match edit {
+                Edit::Insert('\n') => editor.newline(),
+                Edit::Insert(ch) => editor.insert(ch.encode_utf8(&mut [0; 4])),
+                Edit::Backspace => editor.delete_backward(),
+                Edit::Delete => editor.delete_forward(),
+                Edit::Indent => {
+                    if editor.selection().is_empty() {
+                        let unit = editor.options().indent_unit();
+                        editor.insert(&unit);
+                    } else {
+                        editor.indent();
+                    }
+                }
+                Edit::Outdent => editor.outdent(),
+                Edit::Undo => {
+                    editor.undo();
+                }
+                Edit::Redo => {
+                    editor.redo();
+                }
+                Edit::SelectAll => editor.select_all(),
+                Edit::DuplicateLines => editor.duplicate_lines(),
+                Edit::MoveLinesUp => editor.move_lines_up(),
+                Edit::MoveLinesDown => editor.move_lines_down(),
+            });
+        if let Err(error) = result {
+            self.message = Some(self.describe(&error));
+        }
+        self.follow_cursor(id);
+    }
+
+    /// Salva o documento ativo; sem caminho, pergunta onde.
+    fn save(&mut self) {
+        let Some(id) = self.app.state.active() else {
+            return;
+        };
+        if self
+            .app
+            .state
+            .document(id)
+            .is_some_and(|document| document.path().is_none())
+        {
+            self.prompt = Some(Prompt {
+                label: "Salvar como: ",
+                input: String::new(),
+                document: id,
+                replace: None,
+            });
+            return;
+        }
+        let result = self.texts.save(&mut self.app.state, &mut self.store, id);
+        self.report_save(id, result);
+    }
+
+    fn report_save(&mut self, id: DocumentId, result: Result<SaveOutcome, StateError>) {
+        let name = self.name(id);
+        self.message = Some(match result {
+            Ok(SaveOutcome::Saved(_)) => format!("{name} salvo."),
+            Ok(SaveOutcome::Conflict(_)) => format!(
+                "{name} mudou fora do editor e não foi gravado. Ctrl+R recarrega, Ctrl+K mantém a sua versão."
+            ),
+            Ok(SaveOutcome::Failed(failure)) => format!(
+                "Não foi possível gravar {name}: {}.",
+                match failure {
+                    SaveFailure::PermissionDenied => "sem permissão",
+                    SaveFailure::NotFound => "a pasta não existe",
+                    SaveFailure::Other => "erro do sistema de arquivos",
+                }
+            ),
+            Err(error) => self.describe(&error),
+        });
+    }
+
+    /// Tecla com a pergunta de uma linha aberta.
+    fn prompt_key(&mut self, chord: rats_input::Chord) {
+        self.message = None;
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        match chord.key {
+            rats_input::Key::Escape => {
+                self.prompt = None;
+                self.swallow_repeat = true;
+            }
+            rats_input::Key::Backspace => {
+                prompt.input.pop();
+                prompt.replace = None;
+            }
+            rats_input::Key::Enter => {
+                self.swallow_repeat = true;
+                self.confirm_prompt();
+            }
+            _ => {
+                if let Some(ch) = keys::typed(chord)
+                    && !ch.is_control()
+                {
+                    prompt.input.push(ch);
+                    prompt.replace = None;
+                }
+            }
+        }
+    }
+
+    /// Enter na pergunta "Salvar como": confere a política de acesso, pede
+    /// confirmação para substituir um arquivo existente e grava.
+    fn confirm_prompt(&mut self) {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        let input = prompt.input.trim();
+        if input.is_empty() {
+            return;
+        }
+        let mut path = PathBuf::from(input);
+        if path.is_relative() {
+            let base = self
+                .root
+                .clone()
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            path = base.join(path);
+        }
+        let id = prompt.document;
+        let denied = match access::resolved_target(&path) {
+            Ok(resolved) => !matches!(
+                self.access.check_save(&path, &resolved),
+                AccessDecision::Allow
+            ),
+            Err(_) => {
+                self.message = Some("A pasta de destino não existe.".into());
+                return;
+            }
+        };
+        if denied {
+            self.message =
+                Some("Esse caminho não pode ser gravado (link para fora do projeto ou caminho inválido).".into());
+            return;
+        }
+        if path.exists() && prompt.replace.as_ref() != Some(&path) {
+            self.message =
+                Some("Esse arquivo já existe. Enter de novo substitui, Esc cancela.".into());
+            prompt.replace = Some(path);
+            return;
+        }
+        self.prompt = None;
+        let result = self
+            .texts
+            .save_as(&mut self.app.state, &mut self.store, id, path);
+        self.report_save(id, result);
+    }
+
+    fn new_document(&mut self) {
+        match self.texts.open_untitled(&mut self.app.state) {
+            Ok(id) => {
+                self.interface.focus_editor();
+                self.follow_cursor(id);
+            }
+            Err(error) => self.message = Some(self.describe(&error)),
+        }
+    }
+
+    /// Recarrega o arquivo ou mantém a versão do editor depois de uma mudança
+    /// externa. Recarregar com alterações pede confirmação.
+    fn resolve_external(&mut self, resolution: ExternalResolution) {
+        let Some(id) = self.app.state.active() else {
+            return;
+        };
+        let name = self.name(id);
+        match self
+            .texts
+            .resolve_external(&mut self.app.state, id, resolution)
+        {
+            Ok(Request::NeedsConfirmation(confirmation)) => {
+                self.message = Some(format!(
+                    "Recarregar {name} descarta as suas alterações. Ctrl+R de novo confirma, Esc cancela."
+                ));
+                self.pending = Some(Pending {
+                    token: confirmation.token,
+                    trigger: Action::Reload,
+                });
+            }
+            Ok(_) if resolution == ExternalResolution::Reload => {
+                self.load_pending();
+                // Falhas e retenções já viraram aviso em `load_pending`.
+                let ready = self
+                    .app
+                    .state
+                    .document(id)
+                    .is_some_and(|document| document.is_ready());
+                if self.message.is_none() && ready {
+                    self.message = Some(format!("{name} recarregado."));
+                }
+            }
+            Ok(_) => {
+                self.message = Some(format!(
+                    "Mantida a sua versão de {name}. Ctrl+S grava por cima do arquivo."
+                ));
+            }
+            Err(error) => self.message = Some(self.describe(&error)),
+        }
+        self.follow_cursor(id);
+    }
+
+    /// Confirma um descarte pedido e completa o que ele liberou: saída,
+    /// fechamento ou recarregamento.
+    fn confirm_discard(&mut self, token: ConfirmationToken) {
+        let snapshot = self.app.state.snapshot();
+        match self.app.state.confirm(token, Decision::Discard) {
+            Ok(_) => self.after_closed(snapshot),
+            Err(error) => self.message = Some(self.describe(&error)),
+        }
+        self.texts.retain_ready(&self.app.state);
+        self.load_pending();
+    }
+
+    /// Erro do estado em palavras, com o nome do documento.
+    fn describe(&self, error: &StateError) -> String {
+        match error {
+            StateError::ReadOnly(id) => format!("{} é somente leitura.", self.name(*id)),
+            StateError::AlreadyOpen(id) => {
+                format!("Esse caminho já está aberto em {}.", self.name(*id))
+            }
+            StateError::NoExternalChange(id) => {
+                format!("{} não mudou fora do editor.", self.name(*id))
+            }
+            other => other.to_string(),
         }
     }
 
@@ -271,18 +554,6 @@ impl Viewer {
     }
 
     fn command(&mut self, invocation: Invocation) {
-        // Repetir o atalho confirma o descarte pedido.
-        if let Some(pending) = self.pending.take() {
-            if pending.command == invocation {
-                let snapshot = self.app.state.snapshot();
-                match self.app.state.confirm(pending.token, Decision::Discard) {
-                    Ok(_) => self.after_closed(snapshot),
-                    Err(error) => self.message = Some(error.to_string()),
-                }
-                return;
-            }
-            let _ = self.app.state.confirm(pending.token, Decision::Cancel);
-        }
         let snapshot = (invocation.id == ids::QUIT).then(|| self.app.state.snapshot());
         match self
             .commands
@@ -296,7 +567,7 @@ impl Viewer {
                     ));
                     self.pending = Some(Pending {
                         token: confirmation.token,
-                        command: invocation,
+                        trigger: Action::Command(invocation),
                     });
                 }
                 Outcome::Opened(_) => self.load_pending(),
@@ -308,12 +579,6 @@ impl Viewer {
             self.after_closed(snapshot);
         }
         self.texts.retain_ready(&self.app.state);
-    }
-
-    fn cancel_pending(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            let _ = self.app.state.confirm(pending.token, Decision::Cancel);
-        }
     }
 
     /// Grava a sessão capturada antes de sair, quando a saída se concretizou.
@@ -591,3 +856,5 @@ impl View<()> for Viewer {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_edit;

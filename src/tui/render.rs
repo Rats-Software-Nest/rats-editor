@@ -107,6 +107,17 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
         draw_status(viewer, status_area, buffer);
     }
     viewer.depth.adapt_buffer(buffer);
+    // Com a pergunta aberta, o cursor fica no fim do que foi digitado.
+    let cursor = match &viewer.prompt {
+        Some(prompt) => {
+            let typed = text::sanitize(&format!("{}{}", prompt.label, prompt.input)).width() as u16;
+            Some((
+                (notice_area.x + 1 + typed).min(notice_area.right().saturating_sub(1)),
+                notice_area.y,
+            ))
+        }
+        None => cursor,
+    };
     if let Some(position) = cursor {
         frame.set_cursor_position(position);
     }
@@ -115,6 +126,17 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
 /// Aviso mais importante: confirmação pendente, mensagem do último atalho ou a
 /// notificação mais recente.
 fn notice(viewer: &Viewer) -> Option<(String, Level)> {
+    if let Some(prompt) = &viewer.prompt {
+        // O aviso da pergunta (arquivo existente, caminho recusado) vem depois
+        // do texto digitado, para o cursor continuar no fim dele.
+        return Some(match &viewer.message {
+            Some(message) => (
+                format!("{}{}   {message}", prompt.label, prompt.input),
+                Level::Warning,
+            ),
+            None => (format!("{}{}", prompt.label, prompt.input), Level::Info),
+        });
+    }
     if let Some(message) = &viewer.message {
         let level = if viewer.pending.is_some() {
             Level::Warning

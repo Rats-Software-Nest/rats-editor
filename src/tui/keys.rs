@@ -1,8 +1,9 @@
 //! Mapa de teclas do frontend TUI (K.02).
 //!
 //! Cada combinação vira uma [`Action`]: um comando registrado da Frente D, uma
-//! operação de interface ou um movimento do cursor. Nesta etapa só existe o
-//! perfil clássico; os outros perfis usam o mesmo mapa até ganharem o seu.
+//! operação de interface, uma edição ou um movimento do cursor. Nesta etapa só
+//! existe o perfil clássico; os outros perfis usam o mesmo mapa até ganharem o
+//! seu.
 
 use rats_input::{Chord, Key, Modifiers};
 use rte_core::{
@@ -33,13 +34,57 @@ pub enum Action {
     /// Comando registrado, executado pelo registro de comandos.
     Command(Invocation),
     /// Move o cursor; com `extend`, estende a seleção.
-    Move { motion: Motion, extend: bool },
+    Move {
+        motion: Motion,
+        extend: bool,
+    },
     /// Alterna o foco entre o texto e o explorador.
     ToggleExplorerFocus,
     /// Atalho que fecha a sobreposição ou volta ao texto.
     Escape,
-    /// Confirma a linha do explorador (abre arquivo ou expande pasta).
+    /// Nova linha no texto, ou abre a linha do explorador.
     Enter,
+    /// Edição do texto ativo (K.08).
+    Edit(Edit),
+    /// Salva o documento ativo; sem nome, pergunta o caminho.
+    Save,
+    /// Novo documento sem nome.
+    NewDocument,
+    /// Resolve uma mudança externa no documento ativo.
+    Reload,
+    KeepMine,
+}
+
+/// Edições do texto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    Insert(char),
+    Backspace,
+    Delete,
+    Indent,
+    Outdent,
+    Undo,
+    Redo,
+    SelectAll,
+    DuplicateLines,
+    MoveLinesUp,
+    MoveLinesDown,
+}
+
+/// Caractere digitado. O `rats-terminal` entrega letras ASCII em minúsculas e
+/// indica o Shift à parte, então a maiúscula é refeita aqui.
+pub fn typed(chord: Chord) -> Option<char> {
+    let Modifiers {
+        shift,
+        control,
+        alt,
+        ..
+    } = chord.modifiers;
+    match chord.key {
+        // Ctrl+Alt é como alguns sistemas entregam o AltGr.
+        Key::Char(ch) if control == alt => Some(if shift { ch.to_ascii_uppercase() } else { ch }),
+        _ => None,
+    }
 }
 
 /// Ação da combinação no perfil clássico.
@@ -57,8 +102,24 @@ pub fn classic(chord: Chord) -> Option<Action> {
             extend: shift,
         })
     };
+    let edit = |edit| Some(Action::Edit(edit));
     match (chord.key, ctrl, alt) {
         (Key::Char('q'), true, false) => command(ids::QUIT),
+        (Key::Char('s'), true, false) => Some(Action::Save),
+        (Key::Char('n'), true, false) => Some(Action::NewDocument),
+        (Key::Char('r'), true, false) => Some(Action::Reload),
+        (Key::Char('k'), true, false) => Some(Action::KeepMine),
+        (Key::Char('z'), true, false) if shift => edit(Edit::Redo),
+        (Key::Char('z'), true, false) => edit(Edit::Undo),
+        (Key::Char('y'), true, false) => edit(Edit::Redo),
+        (Key::Char('a'), true, false) => edit(Edit::SelectAll),
+        (Key::Char('d'), true, false) => edit(Edit::DuplicateLines),
+        (Key::Up, false, true) => edit(Edit::MoveLinesUp),
+        (Key::Down, false, true) => edit(Edit::MoveLinesDown),
+        (Key::Backspace, false, false) => edit(Edit::Backspace),
+        (Key::Delete, false, false) => edit(Edit::Delete),
+        (Key::Tab, false, false) if shift => edit(Edit::Outdent),
+        (Key::Tab, false, false) => edit(Edit::Indent),
         (Key::Char('w'), true, false) => command(ids::CLOSE_DOCUMENT),
         (Key::Char('b'), true, false) => Some(Action::Command(
             Invocation::new(ids::TOGGLE_REGION).with(Argument::Region(Region::SidePanel)),
@@ -92,12 +153,12 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::PageDown, false, false) => movement(Motion::PageDown),
         (Key::Escape, false, false) => Some(Action::Escape),
         (Key::Enter, false, false) => Some(Action::Enter),
-        _ => None,
+        _ => typed(chord).map(|ch| Action::Edit(Edit::Insert(ch))),
     }
 }
 
 /// Atalhos mostrados na ajuda da barra de status.
-pub const HINT: &str = "Ctrl+Q sair · Ctrl+W fechar · Ctrl+B lateral · Ctrl+E explorador";
+pub const HINT: &str = "Ctrl+S salvar · Ctrl+Z desfazer · Ctrl+Q sair · Ctrl+W fechar · Ctrl+B lateral · Ctrl+E explorador";
 
 #[cfg(test)]
 mod tests {
@@ -111,6 +172,44 @@ mod tests {
                 ..Modifiers::default()
             },
         }
+    }
+
+    #[test]
+    fn maps_typing_and_editing() {
+        let plain = |key| Chord {
+            key,
+            modifiers: Modifiers::default(),
+        };
+        let shifted = |key| Chord {
+            key,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        };
+        assert_eq!(
+            classic(plain(Key::Char('a'))),
+            Some(Action::Edit(Edit::Insert('a')))
+        );
+        assert_eq!(
+            classic(shifted(Key::Char('a'))),
+            Some(Action::Edit(Edit::Insert('A')))
+        );
+        assert_eq!(
+            classic(plain(Key::Char('ç'))),
+            Some(Action::Edit(Edit::Insert('ç')))
+        );
+        assert_eq!(
+            classic(control(Key::Char('z'))),
+            Some(Action::Edit(Edit::Undo))
+        );
+        assert_eq!(classic(control(Key::Char('s'))), Some(Action::Save));
+        assert_eq!(
+            classic(shifted(Key::Tab)),
+            Some(Action::Edit(Edit::Outdent))
+        );
+        // Ctrl com uma letra sem atalho não digita nada.
+        assert_eq!(classic(control(Key::Char('j'))), None);
     }
 
     #[test]
@@ -133,6 +232,6 @@ mod tests {
                 extend: true
             })
         );
-        assert_eq!(classic(control(Key::Char('z'))), None);
+        assert_eq!(classic(control(Key::Char('j'))), None);
     }
 }

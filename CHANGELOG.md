@@ -31,6 +31,11 @@
   modo e de documento, movimento do cursor e seleção, confirmação de
   alterações não salvas na linha de avisos e sessão gravada ao sair.
   `Application::start_with` permite ao executável decidir o frontend.
+- Frente K (parte 2): edição no terminal. Digitar (com maiúsculas refeitas a
+  partir do Shift), apagar, nova linha com recuo, recuar, desfazer e refazer,
+  selecionar tudo, duplicar e mover linhas, salvar com Ctrl+S, "Salvar como"
+  na linha de avisos para documentos sem nome, novo documento, e recarregar ou
+  manter a versão do editor depois de uma mudança externa.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.

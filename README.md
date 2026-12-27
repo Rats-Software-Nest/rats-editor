@@ -49,9 +49,9 @@ A Frente I liga o editor ao sistema: lê e salva arquivos de verdade, lê a
 configuração do usuário e do workspace, restaura a sessão e os recentes, e grava
 logs. Detalhes em `docs/architecture/platform.md`.
 
-A Frente K começa a tela no terminal: por enquanto um visualizador somente
-leitura, com abas, explorador, numeração de linhas e barra de status, que segue
-as regiões do modo. `cargo run -- --dev .` abre o repositório; Ctrl+Q sai.
+A Frente K traz a tela no terminal, com abas, explorador, numeração de linhas e
+barra de status conforme as regiões do modo, e edição de texto com desfazer e
+salvar. `cargo run -- --dev .` abre o repositório; Ctrl+S salva e Ctrl+Q sai.
 Detalhes e atalhos em `docs/architecture/tui.md`.
 
 ## Compilar e consultar o CLI

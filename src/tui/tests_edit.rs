@@ -1,0 +1,261 @@
+//! Edição no terminal (Frente K, parte 2).
+
+use super::tests::{Fixture, ctrl, key, screen};
+use super::*;
+use rats_input::{Key, Modifiers};
+use rte_core::modes::Mode;
+use std::fs;
+
+fn shift() -> Modifiers {
+    Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    }
+}
+
+/// Digita `text` como o `rats-terminal` entrega: letras ASCII em minúsculas,
+/// com o Shift indicado à parte.
+fn type_text(viewer: &mut Viewer, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '\n' => key(viewer, Key::Enter, Modifiers::default()),
+            c if c.is_ascii_uppercase() => key(viewer, Key::Char(c.to_ascii_lowercase()), shift()),
+            c => key(viewer, Key::Char(c), Modifiers::default()),
+        };
+    }
+}
+
+fn text_of(viewer: &Viewer) -> String {
+    let id = viewer.app.state.active().unwrap();
+    viewer.texts.get(id).unwrap().editor.text()
+}
+
+#[test]
+fn types_and_saves() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&path, Mode::Development);
+    key(&mut viewer, Key::End, Modifiers::default());
+    type_text(&mut viewer, " Olá");
+    let (lines, _) = screen(&viewer, 80, 8);
+    assert!(lines.join("\n").contains("●"), "{}", lines.join("\n"));
+    key(&mut viewer, Key::Char('s'), ctrl());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Projeto Olá\n");
+    let (lines, _) = screen(&viewer, 80, 8);
+    let all = lines.join("\n");
+    assert!(all.contains("salvo"), "{all}");
+    assert!(!all.contains("●"), "{all}");
+}
+
+#[test]
+fn edits_undo_and_redo() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("src/main.rs"), Mode::Minimal);
+    key(&mut viewer, Key::Down, Modifiers::default());
+    key(&mut viewer, Key::End, Modifiers::default());
+    type_text(&mut viewer, "\nx");
+    // Nova linha mantém o recuo da anterior.
+    assert!(text_of(&viewer).contains("\tprintln!(\"olá\");\n\tx\n"));
+    key(&mut viewer, Key::Backspace, Modifiers::default());
+    key(&mut viewer, Key::Char('z'), ctrl());
+    assert!(text_of(&viewer).contains("\tx\n"));
+    key(&mut viewer, Key::Char('y'), ctrl());
+    assert!(!text_of(&viewer).contains("\tx\n"));
+    key(&mut viewer, Key::Char('d'), ctrl());
+    key(
+        &mut viewer,
+        Key::Up,
+        Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        },
+    );
+    key(&mut viewer, Key::Tab, Modifiers::default());
+    key(&mut viewer, Key::Delete, Modifiers::default());
+    assert!(viewer.app.state.active_document().unwrap().is_modified());
+}
+
+#[test]
+fn untitled_documents_ask_where_to_save() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('n'), ctrl());
+    type_text(&mut viewer, "nota");
+    key(&mut viewer, Key::Char('s'), ctrl());
+    let (lines, cursor) = screen(&viewer, 60, 8);
+    assert!(lines.join("\n").contains("Salvar como:"));
+    type_text(&mut viewer, "Notas.txt");
+    let (_, after) = screen(&viewer, 60, 8);
+    assert_eq!(after.unwrap().0, cursor.unwrap().0 + 9);
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(
+        fs::read_to_string(fixture.project.path().join("Notas.txt")).unwrap(),
+        "nota\n"
+    );
+    assert!(viewer.prompt.is_none());
+    // Esc fecha a pergunta sem salvar.
+    key(&mut viewer, Key::Char('n'), ctrl());
+    key(&mut viewer, Key::Char('s'), ctrl());
+    key(&mut viewer, Key::Escape, Modifiers::default());
+    assert!(viewer.prompt.is_none());
+    assert_eq!(viewer.app.state.documents().len(), 3);
+}
+
+#[test]
+fn read_only_documents_refuse_typing() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("latin1.txt");
+    fs::write(&path, b"caf\xe9\n").unwrap();
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    let before = text_of(&viewer);
+    type_text(&mut viewer, "x");
+    assert_eq!(text_of(&viewer), before);
+    let (lines, _) = screen(&viewer, 60, 8);
+    assert!(
+        lines.join("\n").contains("somente leitura"),
+        "{}",
+        lines.join("\n")
+    );
+    // Mover o cursor continua possível.
+    key(&mut viewer, Key::End, Modifiers::default());
+}
+
+#[test]
+fn a_conflicting_save_offers_keep_or_reload() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    type_text(&mut viewer, "x");
+    fs::write(&path, "# Mudado lá fora, com outro tamanho\n").unwrap();
+    key(&mut viewer, Key::Char('s'), ctrl());
+    let (lines, _) = screen(&viewer, 120, 8);
+    assert!(lines.join("\n").contains("Ctrl+R"), "{}", lines.join("\n"));
+    assert!(fs::read_to_string(&path).unwrap().starts_with("# Mudado"));
+    // Manter a versão do editor e gravar por cima.
+    key(&mut viewer, Key::Char('k'), ctrl());
+    key(&mut viewer, Key::Char('s'), ctrl());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "x# Projeto\n");
+}
+
+#[test]
+fn reloading_with_changes_asks_first() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    type_text(&mut viewer, "x");
+    fs::write(&path, "# Novo conteúdo externo\n").unwrap();
+    viewer.update(Event::Input(Input::Focus(true)));
+    key(&mut viewer, Key::Char('r'), ctrl());
+    assert_eq!(text_of(&viewer), "x# Projeto\n");
+    let (lines, _) = screen(&viewer, 120, 8);
+    assert!(
+        lines.join("\n").contains("Ctrl+R de novo"),
+        "{}",
+        lines.join("\n")
+    );
+    key(&mut viewer, Key::Char('r'), ctrl());
+    assert_eq!(text_of(&viewer), "# Novo conteúdo externo\n");
+    assert!(!viewer.app.state.active_document().unwrap().is_modified());
+}
+
+#[test]
+fn save_as_asks_before_replacing_a_file() {
+    let fixture = Fixture::new();
+    let readme = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&fixture.project.path().join("src/main.rs"), Mode::Minimal);
+    key(&mut viewer, Key::Char('n'), ctrl());
+    type_text(&mut viewer, "x");
+    key(&mut viewer, Key::Char('s'), ctrl());
+    type_text(&mut viewer, "README.md\n");
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "# Projeto\n");
+    let (lines, _) = screen(&viewer, 120, 8);
+    assert!(
+        lines.join("\n").contains("já existe"),
+        "{}",
+        lines.join("\n")
+    );
+    // Segurar o Enter não confirma; um novo toque, sim.
+    viewer.update(Event::Input(Input::Key(
+        rats_input::Chord {
+            key: Key::Enter,
+            modifiers: Modifiers::default(),
+        },
+        KeyState::Repeat,
+    )));
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "# Projeto\n");
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "x\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn save_as_refuses_links_out_of_the_project() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), fixture.project.path().join("fora")).unwrap();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('n'), ctrl());
+    type_text(&mut viewer, "x");
+    key(&mut viewer, Key::Char('s'), ctrl());
+    type_text(&mut viewer, "fora/novo.txt\n");
+    assert!(!outside.path().join("novo.txt").exists());
+    let (lines, _) = screen(&viewer, 140, 8);
+    assert!(
+        lines.join("\n").contains("não pode ser gravado"),
+        "{}",
+        lines.join("\n")
+    );
+}
+
+#[test]
+fn holding_enter_after_saving_types_nothing() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('n'), ctrl());
+    key(&mut viewer, Key::Char('s'), ctrl());
+    type_text(&mut viewer, "nova.txt\n");
+    let repeat = Event::Input(Input::Key(
+        rats_input::Chord {
+            key: Key::Enter,
+            modifiers: Modifiers::default(),
+        },
+        KeyState::Repeat,
+    ));
+    viewer.update(repeat.clone());
+    viewer.update(repeat);
+    assert_eq!(text_of(&viewer), "");
+    assert!(!viewer.app.state.active_document().unwrap().is_modified());
+}
+
+#[test]
+fn holding_ctrl_q_keeps_the_confirmation() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    type_text(&mut viewer, "x");
+    key(&mut viewer, Key::Char('q'), ctrl());
+    viewer.update(Event::Input(Input::Key(
+        rats_input::Chord {
+            key: Key::Char('q'),
+            modifiers: ctrl(),
+        },
+        KeyState::Repeat,
+    )));
+    let (lines, _) = screen(&viewer, 120, 8);
+    assert!(lines.join("\n").contains("Repita o atalho"));
+    key(&mut viewer, Key::Char('q'), ctrl());
+    assert_eq!(
+        viewer.app.state.lifecycle(),
+        rte_core::app::Lifecycle::Closed
+    );
+}
+
+#[test]
+fn a_new_document_takes_the_focus_from_the_explorer() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    screen(&viewer, 100, 10);
+    key(&mut viewer, Key::Char('e'), ctrl());
+    key(&mut viewer, Key::Char('n'), ctrl());
+    type_text(&mut viewer, "abc");
+    assert_eq!(text_of(&viewer), "abc");
+}
