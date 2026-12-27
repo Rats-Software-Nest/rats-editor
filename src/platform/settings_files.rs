@@ -1,7 +1,7 @@
 //! Configuração em arquivo (I.07).
 //!
-//! A camada do usuário junta o arquivo comum do ecossistema e o do editor pelo
-//! `rats-config`. A camada do workspace vem de `.rats/editor.toml` na raiz do
+//! A camada do usuário junta o arquivo comum do ecossistema e o do editor, nos
+//! diretórios resolvidos pelo `rats-config`. A camada do workspace vem de `.rats/editor.toml` na raiz do
 //! projeto. Os dois viram [`Layer`]s com chaves pontuadas e passam pela mesma
 //! resolução e validação de [`rte_core::config::resolve`]: um valor inválido é
 //! ignorado e registrado, e um arquivo ilegível não impede o editor de abrir.
@@ -46,17 +46,24 @@ pub fn load_settings(
     let mut issues = Vec::new();
     let mut layers = vec![Layer::from_launch(options)];
 
-    let global = dirs
-        .global_config
-        .clone()
-        .unwrap_or_else(|| dirs.user_config.clone());
-    match rats_config::load::<Table>(Table::new(), &global, &dirs.user_config) {
-        Ok(table) => layers.push(layer(Source::User, &table, &mut issues)),
-        Err(_) => issues.push(FileIssue::Unreadable {
-            source: Source::User,
-            path: dirs.user_config.clone(),
-        }),
+    // O arquivo comum vem antes do do editor na mesma camada: a última
+    // ocorrência de uma chave vale. Cada um é lido e relatado à parte, para um
+    // arquivo quebrado não descartar o outro.
+    let mut user = Layer::new(Source::User);
+    for path in dirs.global_config.iter().chain([&dirs.user_config]) {
+        match read_table(path) {
+            Ok(table) => {
+                for (key, value) in layer(Source::User, &table, &mut issues).entries() {
+                    user = user.with(key.clone(), value.clone());
+                }
+            }
+            Err(_) => issues.push(FileIssue::Unreadable {
+                source: Source::User,
+                path: path.clone(),
+            }),
+        }
     }
+    layers.push(user);
 
     if let Some(root) = workspace_root {
         let path = root.join(WORKSPACE_FILE);
@@ -203,15 +210,16 @@ mod tests {
     fn unreadable_files_are_reported_and_skipped() {
         let home = tempfile::tempdir().unwrap();
         let dirs = Directories::under(home.path());
-        write(&dirs.user_config, "text = [\n");
+        write(dirs.global_config.as_ref().unwrap(), "text = [\n");
+        write(&dirs.user_config, "[text]\ntab-width = 2\n");
         let loaded = load_settings(&dirs, None, &LaunchOptions::default());
-        assert_eq!(loaded.resolution.settings, Default::default());
-        assert!(matches!(
-            loaded.file_issues.as_slice(),
-            [FileIssue::Unreadable {
+        assert_eq!(loaded.resolution.settings.text.tab_width, 2);
+        assert_eq!(
+            loaded.file_issues,
+            vec![FileIssue::Unreadable {
                 source: Source::User,
-                ..
+                path: dirs.global_config.clone().unwrap()
             }]
-        ));
+        );
     }
 }

@@ -10,7 +10,7 @@ e `tracing`.
 
 | Arquivo | Onde | Conteúdo |
 | --- | --- | --- |
-| Configuração comum | `~/.config/rats/config.toml` | Chaves de todos os apps rats; o editor usa as que conhece |
+| Configuração comum | `~/.config/rats/config.toml` | Chaves de todos os apps rats; o editor usa as que conhece. Lida à parte: um erro nela não descarta a do editor |
 | Configuração do usuário | `~/.config/rats/rats-editor/config.toml` | Camada `User` |
 | Configuração do workspace | `<raiz>/.rats/editor.toml` | Camada `Workspace`, sem segurança nem logging |
 | Sessão | `~/.local/state/rats/rats-editor/session.toml` | Modo, documentos, ativo, fixadas e regiões |
@@ -32,7 +32,13 @@ ajuste de região do modo dev.
 - A gravação é atômica: temporário no mesmo diretório, `sync`, renomeação por
   cima do destino e `sync` do diretório. As permissões do arquivo original são
   mantidas. Num link simbólico, o conteúdo vai para o alvo e o link continua.
-- Um arquivo sem permissão de escrita abre somente leitura.
+- Quando trocar o arquivo mudaria algo além do conteúdo, a gravação é feita no
+  próprio arquivo, sem a troca atômica: se ele tem outros links físicos, se
+  pertence a outro dono ou grupo, ou se o diretório não permite criar o
+  temporário.
+- Um arquivo sem nenhuma permissão de escrita abre somente leitura. A
+  verificação só lê metadados, para não disparar observadores de arquivos. Se o
+  usuário mesmo assim não puder gravar, o salvamento falha sem perder o conteúdo.
 
 ## Codificação
 
@@ -50,8 +56,10 @@ rats-local-search.
 
 ## Workspace e explorador
 
-A raiz é o primeiro diretório, subindo a partir do caminho pedido, que contém
-`.rats` ou `.git`. Um diretório aberto sem marcador é a própria raiz; um arquivo
+A raiz é o primeiro diretório, subindo a partir do caminho pedido (que pode ainda
+não existir), que contém `.rats` ou `.git`. Ela guarda o prefixo que o usuário
+usou, sem resolver links, para a política de acesso reconhecer links que saem do
+projeto. Um diretório aberto sem marcador é a própria raiz; um arquivo
 solto não tem workspace. Sem caminho no CLI, não há workspace.
 
 `workspace::list` percorre a árvore em largura para o explorador, com no máximo

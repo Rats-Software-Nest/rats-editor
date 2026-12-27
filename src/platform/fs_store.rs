@@ -61,8 +61,7 @@ impl DocumentStore for FsStore {
         let stamp = fs::metadata(path).map_or_else(|_| stamp_of(&metadata), |m| stamp_of(&m));
         // Bytes que não são UTF-8 abrem somente leitura: salvar a conversão
         // com perdas corromperia o arquivo (decisão 4 do plano).
-        let read_only =
-            !writable(path, &metadata) || std::str::from_utf8(strip_bom(&content)).is_err();
+        let read_only = !writable(&metadata) || std::str::from_utf8(strip_bom(&content)).is_err();
         Ok(Loaded {
             content,
             stamp,
@@ -104,10 +103,13 @@ fn strip_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
-/// O arquivo pode ser aberto para escrita. Abrir em modo de acréscimo não
-/// altera o conteúdo nem a data de modificação.
-fn writable(path: &Path, metadata: &fs::Metadata) -> bool {
-    !metadata.permissions().readonly() && OpenOptions::new().append(true).open(path).is_ok()
+/// O arquivo tem alguma permissão de escrita. A verificação só lê metadados:
+/// abrir o arquivo para escrita dispararia observadores de arquivos (como o
+/// `cargo watch`) e, no Windows, falharia com o arquivo aberto em outro
+/// programa. Ela é permissiva de propósito: se o usuário não puder gravar, o
+/// salvamento falha com `PermissionDenied`, sem perder o conteúdo.
+fn writable(metadata: &fs::Metadata) -> bool {
+    !metadata.permissions().readonly()
 }
 
 /// Destino real da gravação: o alvo de um link simbólico, ou o próprio caminho.
@@ -121,6 +123,11 @@ fn resolve_target(path: &Path) -> io::Result<PathBuf> {
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// Grava em um temporário no mesmo diretório e o renomeia sobre o destino.
+///
+/// Quando a troca de arquivo mudaria algo além do conteúdo, grava no próprio
+/// arquivo: se o destino tem outros links físicos (que deixariam de apontar
+/// para ele), se pertence a outro dono ou grupo (que passaria a ser o do
+/// editor) ou se o diretório não permite criar o temporário.
 pub fn write_atomic(target: &Path, content: &[u8]) -> io::Result<()> {
     let directory = target
         .parent()
@@ -129,7 +136,7 @@ pub fn write_atomic(target: &Path, content: &[u8]) -> io::Result<()> {
     let name = target
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "caminho sem nome"))?;
-    let permissions = fs::metadata(target).ok().map(|m| m.permissions());
+    let existing = fs::metadata(target).ok();
 
     let (temporary, mut file) = loop {
         let mut candidate = std::ffi::OsString::from(".");
@@ -147,13 +154,23 @@ pub fn write_atomic(target: &Path, content: &[u8]) -> io::Result<()> {
         {
             Ok(file) => break (candidate, file),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && existing.is_some() => {
+                return write_in_place(target, content);
+            }
             Err(error) => return Err(error),
         }
     };
+    if let Some(existing) = &existing
+        && must_keep_inode(existing, &file)
+    {
+        drop(file);
+        let _ = fs::remove_file(&temporary);
+        return write_in_place(target, content);
+    }
     let result = (|| {
         file.write_all(content)?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
+        if let Some(existing) = &existing {
+            file.set_permissions(existing.permissions())?;
         }
         file.sync_all()?;
         drop(file);
@@ -164,6 +181,29 @@ pub fn write_atomic(target: &Path, content: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+/// Trocar o arquivo mudaria links físicos ou dono (Unix).
+#[cfg(unix)]
+fn must_keep_inode(existing: &fs::Metadata, temporary: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(created) = temporary.metadata() else {
+        return true;
+    };
+    existing.nlink() > 1 || existing.uid() != created.uid() || existing.gid() != created.gid()
+}
+
+#[cfg(not(unix))]
+fn must_keep_inode(_: &fs::Metadata, _: &File) -> bool {
+    false
+}
+
+/// Grava sobre o próprio arquivo, preservando inode, dono e links. Não é
+/// atômico: uma falha no meio pode deixar o arquivo incompleto.
+fn write_in_place(target: &Path, content: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).truncate(true).open(target)?;
+    file.write_all(content)?;
+    file.sync_all()
 }
 
 /// Garante que a renomeação chegou ao disco (Unix). Em outros sistemas, nada.
@@ -248,6 +288,41 @@ mod tests {
             fs::metadata(&real).unwrap().permissions().mode() & 0o777,
             0o750
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_hard_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        let b = dir.path().join("b.txt");
+        fs::write(&a, b"um").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        let mut store = FsStore::new();
+        let stamp = store.read(&a).unwrap().stamp;
+        store
+            .write(&a, b"dois", Expectation::Unchanged(stamp))
+            .unwrap();
+        assert_eq!(fs::read(&b).unwrap(), b"dois");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saves_in_place_when_directory_is_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("trancado");
+        fs::create_dir(&locked).unwrap();
+        let path = locked.join("a.txt");
+        fs::write(&path, b"um").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut store = FsStore::new();
+        let loaded = store.read(&path).unwrap();
+        let result = store.write(&path, b"dois", Expectation::Unchanged(loaded.stamp));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        result.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"dois");
     }
 
     #[cfg(unix)]

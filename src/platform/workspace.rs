@@ -17,11 +17,16 @@ pub const ROOT_MARKERS: [&str; 2] = [".rats", ".git"];
 /// Diretórios nunca listados: são internos de ferramentas e muito grandes.
 pub const SKIPPED: [&str; 1] = [".git"];
 
-/// Procura a raiz a partir de `start` (arquivo ou diretório), subindo até o
-/// primeiro diretório que contenha um dos [`ROOT_MARKERS`]. Sem marcador, um
-/// diretório aberto diretamente é a raiz; um arquivo solto não tem workspace.
+/// Procura a raiz a partir de `start` (arquivo ou diretório, que pode ainda
+/// não existir), subindo até o primeiro diretório que contenha um dos
+/// [`ROOT_MARKERS`]. Sem marcador, um diretório aberto diretamente é a raiz; um
+/// arquivo solto não tem workspace.
+///
+/// A raiz volta absoluta mas sem resolver links, com o prefixo que o usuário
+/// usou: é ela que a política de acesso compara com os caminhos dos documentos
+/// para barrar links que saem do projeto.
 pub fn find_root(start: &Path) -> Option<PathBuf> {
-    let start = fs::canonicalize(start).ok()?;
+    let start = std::path::absolute(start).ok()?;
     let is_dir = start.is_dir();
     let first = if is_dir {
         start.as_path()
@@ -140,6 +145,7 @@ mod tests {
         fs::write(root.join("src/app/mod.rs"), "").unwrap();
         assert_eq!(find_root(&root.join("src/app/mod.rs")), Some(root.clone()));
         assert_eq!(find_root(&root.join("src")), Some(root.clone()));
+        assert_eq!(find_root(&root.join("src/novo.rs")), Some(root.clone()));
 
         let loose = tempfile::tempdir().unwrap();
         let file = loose.path().join("nota.txt");
@@ -151,10 +157,7 @@ mod tests {
             .any(|d| ROOT_MARKERS.iter().any(|m| d.join(m).exists()))
         {
             assert_eq!(find_root(&file), None);
-            assert_eq!(
-                find_root(loose.path()),
-                Some(fs::canonicalize(loose.path()).unwrap())
-            );
+            assert_eq!(find_root(loose.path()), Some(loose.path().to_path_buf()));
         }
     }
 
@@ -186,6 +189,20 @@ mod tests {
         );
         assert_eq!(short.entries.len(), 2);
         assert!(short.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_symlinked_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join(".git")).unwrap();
+        let link = dir.path().join("atalho");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(find_root(&link.join("a.txt")), Some(link.clone()));
+        let root = workspace_root(&link).unwrap();
+        assert_eq!(root.path, link);
+        assert_eq!(root.resolved, fs::canonicalize(&real).unwrap());
     }
 
     #[cfg(unix)]
