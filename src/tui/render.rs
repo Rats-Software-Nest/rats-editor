@@ -452,7 +452,10 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
     let palette = viewer.interface.palette()?;
     let theme = &viewer.theme;
     let results = viewer.palette_results();
-    let width = area.width.saturating_sub(4).clamp(10, 90);
+    let width = area.width.saturating_sub(4).clamp(10, 90).min(area.width);
+    if width < 4 || area.height == 0 {
+        return None;
+    }
     // Consulta, separador e pelo menos uma linha de resultado ou aviso; em
     // terminais baixos cabem menos linhas.
     let height = (2 + results.len().clamp(1, PALETTE_ROWS) as u16).min(area.height);

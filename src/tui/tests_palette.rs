@@ -176,3 +176,13 @@ fn picking_an_open_document_focuses_the_text() {
         Focus::Editor
     ));
 }
+
+#[test]
+fn tiny_terminals_do_not_break_the_palette() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Function(1), Modifiers::default());
+    for (width, height) in [(1, 1), (3, 2), (8, 3), (12, 4)] {
+        screen(&viewer, width, height);
+    }
+}
