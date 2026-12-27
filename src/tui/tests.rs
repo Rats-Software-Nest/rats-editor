@@ -10,14 +10,14 @@ use rats_input::{Chord, Key, Modifiers};
 use rte_core::{cli::LaunchOptions, config::LoggingPolicy, modes::Mode};
 use std::{fs, path::Path};
 
-struct Fixture {
+pub(super) struct Fixture {
     _home: tempfile::TempDir,
-    project: tempfile::TempDir,
+    pub(super) project: tempfile::TempDir,
     dirs: Directories,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         fs::create_dir(project.path().join(".git")).unwrap();
@@ -36,7 +36,7 @@ impl Fixture {
         }
     }
 
-    fn viewer(&self, path: &Path, mode: Mode) -> Viewer {
+    pub(super) fn viewer(&self, path: &Path, mode: Mode) -> Viewer {
         let options = LaunchOptions {
             path: Some(path.to_path_buf()),
             mode: Some(mode),
@@ -71,7 +71,11 @@ impl Fixture {
     }
 }
 
-fn screen(viewer: &Viewer, width: u16, height: u16) -> (Vec<String>, Option<(u16, u16)>) {
+pub(super) fn screen(
+    viewer: &Viewer,
+    width: u16,
+    height: u16,
+) -> (Vec<String>, Option<(u16, u16)>) {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| viewer.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer().clone();
@@ -92,14 +96,14 @@ fn screen(viewer: &Viewer, width: u16, height: u16) -> (Vec<String>, Option<(u16
     (lines, cursor)
 }
 
-fn key(viewer: &mut Viewer, key: Key, modifiers: Modifiers) -> Update {
+pub(super) fn key(viewer: &mut Viewer, key: Key, modifiers: Modifiers) -> Update {
     viewer.update(Event::Input(Input::Key(
         Chord { key, modifiers },
         KeyState::Press,
     )))
 }
 
-fn ctrl() -> Modifiers {
+pub(super) fn ctrl() -> Modifiers {
     Modifiers {
         control: true,
         ..Modifiers::default()

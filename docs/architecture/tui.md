@@ -1,9 +1,10 @@
-# Interface de terminal (Frente K, parte 1)
+# Interface de terminal (Frente K)
 
-A primeira tela do `rte` no terminal fica em `rats_editor::tui`. Nesta parte ela é
-um **visualizador**: abre, navega e mostra arquivos, troca de modo e de aba, mas
-ainda não edita texto. Edição, paleta, realce de sintaxe e mouse completo vêm
-nas próximas partes da Frente K.
+A tela do `rte` no terminal fica em `rats_editor::tui`. A parte 1 trouxe o
+visualizador (abrir, navegar, trocar de modo e de aba); a parte 2 trouxe a
+edição: digitar, apagar, recuar, desfazer, refazer, salvar e resolver mudanças
+externas. Paleta, realce de sintaxe, diálogos desenhados e mouse completo vêm
+nas próximas partes.
 
 ## Bibliotecas
 
@@ -47,16 +48,45 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | setas, Home, End, PgUp, PgDn | mover o cursor |
 | Ctrl+setas, Ctrl+Home, Ctrl+End | palavras e início ou fim do arquivo |
 | Shift + movimento | estender a seleção |
-| Enter (explorador) | abrir arquivo ou expandir pasta |
+| Enter | nova linha com o recuo da anterior; no explorador, abrir ou expandir |
+| Backspace, Delete | apagar antes ou depois do cursor |
+| Tab, Shift+Tab | recuar (sem seleção, insere um nível) e desfazer o recuo |
+| Ctrl+Z, Ctrl+Y (ou Ctrl+Shift+Z) | desfazer e refazer |
+| Ctrl+A | selecionar tudo |
+| Ctrl+D | duplicar as linhas da seleção |
+| Alt+↑, Alt+↓ | mover as linhas da seleção |
+| Ctrl+S | salvar; sem nome, pergunta o caminho |
+| Ctrl+N | novo documento sem nome |
+| Ctrl+R | recarregar depois de uma mudança externa (confirma se há alterações) |
+| Ctrl+K | manter a versão do editor depois de uma mudança externa |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
-Atalhos de comando só valem no toque: segurar a tecla não repete o comando.
+Atalhos de comando só valem no toque: segurar a tecla repete só digitação,
+apagar, Enter e movimentos.
+
+## Digitação
+
+O `rats-terminal` entrega letras ASCII em minúsculas, com o Shift à parte; o
+`rte` refaz a maiúscula (`keys::typed`). Caracteres fora do ASCII (`ç`, `é`)
+chegam como digitados. Limites conhecidos, que dependem de um evento de texto
+no `rats-terminal` (como o `Event::Text` do `rats-wgpu`): Caps Lock sem Shift
+digita minúsculas, e colar com o terminal em modo de colagem não insere nada.
+
+## Salvar
+
+Ctrl+S grava pelo contrato da Frente I. Um documento sem nome abre a pergunta
+"Salvar como" na linha de avisos: caminhos relativos partem da raiz do
+workspace (ou da pasta atual), Enter grava e Esc cancela. Se o arquivo mudou
+fora do editor, nada é gravado e o aviso oferece Ctrl+R (recarregar) ou Ctrl+K
+(manter a sua versão; o próximo Ctrl+S grava por cima). Documentos somente
+leitura recusam edições com um aviso, mas o cursor e a seleção continuam
+funcionando.
 
 ## Confirmações
 
 Enquanto não existem diálogos desenhados, um comando que precisa de confirmação
-mostra o pedido na linha de avisos. Repetir o mesmo atalho descarta as
-alterações; Esc ou qualquer outra tecla cancela.
+mostra o pedido na linha de avisos. Repetir o mesmo atalho (Ctrl+Q, Ctrl+W ou
+Ctrl+R) descarta as alterações; Esc ou qualquer outra tecla cancela.
 
 ## Avisos
 
