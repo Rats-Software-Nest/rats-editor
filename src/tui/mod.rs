@@ -476,7 +476,15 @@ impl Viewer {
             }
             Ok(_) if resolution == ExternalResolution::Reload => {
                 self.load_pending();
-                self.message = Some(format!("{name} recarregado."));
+                // Falhas e retenções já viraram aviso em `load_pending`.
+                let ready = self
+                    .app
+                    .state
+                    .document(id)
+                    .is_some_and(|document| document.is_ready());
+                if self.message.is_none() && ready {
+                    self.message = Some(format!("{name} recarregado."));
+                }
             }
             Ok(_) => {
                 self.message = Some(format!(
