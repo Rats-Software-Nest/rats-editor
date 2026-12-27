@@ -132,6 +132,36 @@ pub fn list(root: &Path, limits: ListLimits) -> Listing {
     listing
 }
 
+/// Lista só os filhos diretos de `relative` (relativo à raiz), em ordem de
+/// nome, com as mesmas regras de [`list`]. Serve ao explorador, que lista uma
+/// pasta quando ela é expandida.
+pub fn list_children(root: &Path, relative: &Path) -> io::Result<Vec<Entry>> {
+    let mut children: Vec<_> = fs::read_dir(root.join(relative))?
+        .filter_map(Result::ok)
+        .collect();
+    children.sort_by_key(|child| child.file_name());
+    Ok(children
+        .into_iter()
+        .filter(|child| !SKIPPED.iter().any(|skip| child.file_name() == *skip))
+        .filter_map(|child| {
+            let file_type = child.file_type().ok()?;
+            let directory = if file_type.is_symlink() {
+                fs::metadata(child.path()).is_ok_and(|m| m.is_dir())
+            } else {
+                file_type.is_dir()
+            };
+            Some(Entry {
+                path: relative.join(child.file_name()),
+                kind: if directory {
+                    EntryKind::Directory
+                } else {
+                    EntryKind::File
+                },
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +219,22 @@ mod tests {
         );
         assert_eq!(short.entries.len(), 2);
         assert!(short.truncated);
+    }
+
+    #[test]
+    fn lists_one_level() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src/app")).unwrap();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::write(dir.path().join("b.txt"), "").unwrap();
+        let top = list_children(dir.path(), Path::new("")).unwrap();
+        assert_eq!(
+            top.iter().map(|e| e.path.clone()).collect::<Vec<_>>(),
+            [PathBuf::from("b.txt"), PathBuf::from("src")]
+        );
+        let src = list_children(dir.path(), Path::new("src")).unwrap();
+        assert_eq!(src[0].path, Path::new("src/app"));
+        assert_eq!(src[0].kind, EntryKind::Directory);
     }
 
     #[cfg(unix)]

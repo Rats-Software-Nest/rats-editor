@@ -27,6 +27,7 @@ pub use crate::identity::{IDENTITY, Identity};
 use crate::{
     cli::LaunchOptions,
     config::{LoggingPolicy, Preferences, Settings},
+    frontend::Presentation,
     workspace::Workspace,
 };
 
@@ -97,9 +98,19 @@ impl Application {
     /// Inicializa o frontend e só então passa o estado a `Running` (B.02).
     ///
     /// Se o frontend falhar, o estado é encerrado sem confirmação, pois nada
-    /// pôde ser editado.
+    /// pôde ser editado. O núcleo não tem frontends: esta variante sempre falha.
+    /// O executável usa [`Application::start_with`] com o frontend real.
     pub fn start(&mut self) -> Result<(), InitializationError> {
-        if let Err(frontend) = self.preferences.presentation.initialize() {
+        self.start_with(Presentation::initialize)
+    }
+
+    /// Como [`Application::start`], com a inicialização do frontend escolhido
+    /// feita por `initialize`, que devolve o frontend em caso de falha.
+    pub fn start_with(
+        &mut self,
+        initialize: impl FnOnce(Presentation) -> Result<(), Presentation>,
+    ) -> Result<(), InitializationError> {
+        if let Err(frontend) = initialize(self.preferences.presentation) {
             self.state
                 .abort_startup()
                 .map_err(InitializationError::State)?;

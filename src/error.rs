@@ -13,6 +13,8 @@ pub enum AppError {
     Configuration(ConfigurationError),
     Initialization(InitializationError),
     State(StateError),
+    /// O terminal falhou durante a execução da interface.
+    Frontend(io::Error),
     Execution(io::Error),
 }
 
@@ -23,6 +25,7 @@ impl AppError {
             Self::Configuration(_)
             | Self::Initialization(_)
             | Self::State(_)
+            | Self::Frontend(_)
             | Self::Execution(_) => 1,
         }
     }
@@ -35,6 +38,7 @@ impl fmt::Display for AppError {
             Self::Configuration(error) => write!(f, "configuração de inicialização: {error}"),
             Self::Initialization(error) => write!(f, "inicialização: {error}"),
             Self::State(error) => write!(f, "estado do editor: {error}"),
+            Self::Frontend(_) => f.write_str("falha no terminal durante a interface"),
             Self::Execution(_) => f.write_str("falha ao escrever na saída padrão"),
         }
     }
@@ -47,6 +51,7 @@ impl Error for AppError {
             Self::Configuration(error) => error,
             Self::Initialization(error) => error,
             Self::State(error) => error,
+            Self::Frontend(error) => error,
             Self::Execution(error) => error,
         })
     }
@@ -59,6 +64,7 @@ impl ErrorCode for AppError {
             Self::Configuration(error) => error.code(),
             Self::Initialization(error) => error.code(),
             Self::State(error) => error.code(),
+            Self::Frontend(_) => "app.frontend-failed",
             Self::Execution(_) => "app.output-failed",
         }
     }
