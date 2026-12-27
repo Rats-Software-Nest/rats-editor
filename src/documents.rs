@@ -13,7 +13,7 @@
 use crate::platform::encoding::{decode, encode};
 use rte_core::{
     app::{
-        DocumentId, EditorState, ExternalResolution, Request, SaveOutcome, StateError,
+        DocumentId, EditorState, ExternalResolution, Lifecycle, Request, SaveOutcome, StateError,
         store::DocumentStore,
     },
     config::{self, Settings},
@@ -112,17 +112,22 @@ impl Texts {
         id: DocumentId,
         operation: impl FnOnce(&mut TextEditor) -> R,
     ) -> Result<R, StateError> {
-        let document = state.document(id).ok_or(StateError::UnknownDocument(id))?;
-        if document.is_read_only() {
-            return Err(StateError::ReadOnly(id));
-        }
+        let read_only = editable(state, id)?;
         let text = self
             .texts
             .get_mut(&id)
             .ok_or(StateError::DocumentNotReady(id))?;
         let before = text.editor.buffer().revision();
+        // Num documento somente leitura, movimentos e buscas funcionam; uma
+        // operação que mudaria o texto é desfeita restaurando a cópia (o rope
+        // compartilha os dados, então copiar é barato).
+        let backup = read_only.then(|| text.editor.clone());
         let result = operation(&mut text.editor);
         if text.editor.buffer().revision() != before {
+            if let Some(backup) = backup {
+                text.editor = backup;
+                return Err(StateError::ReadOnly(id));
+            }
             sync(state, id, &text.editor)?;
         }
         Ok(result)
@@ -139,6 +144,13 @@ impl Texts {
         store: &mut dyn DocumentStore,
         id: DocumentId,
     ) -> Result<SaveOutcome, StateError> {
+        let document = state.document(id).ok_or(StateError::UnknownDocument(id))?;
+        if document.path().is_none() {
+            return Err(StateError::Untitled(id));
+        }
+        if document.is_read_only() {
+            return Err(StateError::ReadOnly(id));
+        }
         let (bytes, revision) = self.prepare(state, id)?;
         let outcome = state.save(store, id, &bytes, revision)?;
         self.finish(id, outcome);
@@ -146,6 +158,10 @@ impl Texts {
     }
 
     /// Salva o documento num caminho novo, que passa a ser o dele.
+    ///
+    /// Vale também para um arquivo sem permissão de escrita, que pode ser salvo
+    /// com outro nome. Só um texto aberto com substituições (bytes que não eram
+    /// UTF-8) é recusado, porque gravá-lo perderia os bytes originais.
     pub fn save_as(
         &mut self,
         state: &mut EditorState,
@@ -159,20 +175,23 @@ impl Texts {
         Ok(outcome)
     }
 
+    /// Aplica os ajustes de salvamento e devolve os bytes e a revisão. Só é
+    /// chamado depois das verificações que podem recusar o salvamento, para que
+    /// uma recusa não mude o texto.
     fn prepare(
         &mut self,
         state: &mut EditorState,
         id: DocumentId,
     ) -> Result<(Vec<u8>, u64), StateError> {
-        let document = state.document(id).ok_or(StateError::UnknownDocument(id))?;
-        if document.is_read_only() {
-            return Err(StateError::ReadOnly(id));
-        }
+        editable(state, id)?;
         let save = self.save;
         let text = self
             .texts
             .get_mut(&id)
             .ok_or(StateError::DocumentNotReady(id))?;
+        if text.lossy {
+            return Err(StateError::ReadOnly(id));
+        }
         let before = text.editor.buffer().revision();
         let content = text.editor.prepare_save(save);
         if text.editor.buffer().revision() != before {
@@ -220,6 +239,19 @@ impl Texts {
                 .is_some_and(|document| document.is_ready())
         });
     }
+}
+
+/// Confere, antes de tocar no texto, que o estado aceitará registrar uma
+/// edição: aplicação aberta e documento pronto. Devolve se é somente leitura.
+fn editable(state: &EditorState, id: DocumentId) -> Result<bool, StateError> {
+    if state.lifecycle() == Lifecycle::Closed {
+        return Err(StateError::Closed);
+    }
+    let document = state.document(id).ok_or(StateError::UnknownDocument(id))?;
+    if !document.is_ready() {
+        return Err(StateError::DocumentNotReady(id));
+    }
+    Ok(document.is_read_only())
 }
 
 /// Registra a edição e, se o texto voltou ao estado salvo, marca a nova
@@ -354,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn read_only_documents_refuse_edits_but_allow_movement_checks() {
+    fn read_only_documents_refuse_edits_but_allow_movement() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("latin1.txt");
         fs::write(&path, b"caf\xE9").unwrap();
@@ -362,6 +394,10 @@ mod tests {
         let mut texts = Texts::new(&Settings::default());
         let id = open(&mut state, &mut texts, &path);
         assert!(texts.get(id).unwrap().lossy);
+        texts
+            .edit(&mut state, id, |editor| editor.move_document_end(false))
+            .unwrap();
+        assert_eq!(texts.get(id).unwrap().editor.cursor().column, 4);
         assert_eq!(
             texts
                 .edit(&mut state, id, |editor| editor.insert("x"))
@@ -372,7 +408,77 @@ mod tests {
             texts.save(&mut state, &mut FsStore::new(), id).unwrap_err(),
             StateError::ReadOnly(id)
         );
+        assert_eq!(
+            texts
+                .save_as(
+                    &mut state,
+                    &mut FsStore::new(),
+                    id,
+                    dir.path().join("b.txt")
+                )
+                .unwrap_err(),
+            StateError::ReadOnly(id)
+        );
+        assert_eq!(texts.get(id).unwrap().editor.text(), "caf\u{FFFD}");
         assert_eq!(fs::read(&path).unwrap(), b"caf\xE9");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwritable_files_can_be_saved_elsewhere() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ro.txt");
+        fs::write(&path, "texto\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let id = open(&mut state, &mut texts, &path);
+        let copy = dir.path().join("copia.txt");
+        let outcome = texts
+            .save_as(&mut state, &mut FsStore::new(), id, &copy)
+            .unwrap();
+        assert!(matches!(outcome, SaveOutcome::Saved(_)));
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "texto\n");
+        texts
+            .edit(&mut state, id, |editor| editor.insert("x"))
+            .unwrap();
+    }
+
+    #[test]
+    fn refused_saves_and_edits_leave_the_text_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "um").unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let untitled = texts.open_untitled(&mut state).unwrap();
+        texts
+            .edit(&mut state, untitled, |editor| editor.insert("novo"))
+            .unwrap();
+        let revision = state.document(untitled).unwrap().revision();
+        assert_eq!(
+            texts
+                .save(&mut state, &mut FsStore::new(), untitled)
+                .unwrap_err(),
+            StateError::Untitled(untitled)
+        );
+        assert_eq!(texts.get(untitled).unwrap().editor.text(), "novo");
+        assert_eq!(state.document(untitled).unwrap().revision(), revision);
+
+        // Documento voltando a carregar: a edição é recusada antes de aplicar.
+        let id = open(&mut state, &mut texts, &path);
+        fs::write(&path, "outro programa").unwrap();
+        state.check_external(&mut FsStore::new()).unwrap();
+        texts
+            .resolve_external(&mut state, id, ExternalResolution::Reload)
+            .unwrap();
+        assert_eq!(
+            texts
+                .edit(&mut state, id, |editor| editor.insert("x"))
+                .unwrap_err(),
+            StateError::DocumentNotReady(id)
+        );
     }
 
     #[test]

@@ -78,8 +78,13 @@ documento pronto e mantém em acordo a revisão do estado e o histórico do moto
 - Manter a versão do editor depois de uma mudança externa faz o histórico
   esquecer o ponto salvo (`TextEditor::forget_saved`): desfazer até a versão
   carregada não o marca mais como salvo, porque o arquivo agora é outro.
-- Documentos somente leitura, como arquivos que não são UTF-8, recusam edições
-  e salvamento.
+- Documentos somente leitura aceitam movimentos e buscas, mas recusam operações
+  que mudariam o texto e o salvamento no mesmo caminho. Um arquivo sem permissão
+  de escrita pode ser salvo com outro nome; um aberto com substituições (bytes
+  que não eram UTF-8) não pode, para não perder os bytes originais.
+- Antes de tocar no texto, `Texts` confere que o estado aceitará registrar a
+  edição (aplicação aberta, documento pronto, caminho definido ao salvar). Uma
+  recusa não muda o texto nem a revisão.
 - `retain_ready` descarta o texto de documentos fechados ou que voltaram a
   carregar para um recarregamento.
 
