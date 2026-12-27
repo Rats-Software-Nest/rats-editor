@@ -4,6 +4,7 @@ mod error;
 
 use error::AppError;
 
+use rats_editor::documents::Texts;
 use rats_editor::platform::{
     Directories, FsStore, logging,
     settings_files::{FileIssue, load_settings},
@@ -84,9 +85,12 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
         let access = startup::access_policy(&app, root.as_deref());
         let opened = startup::load_pending(&mut app.state, &mut FsStore::new(), &access)
             .map_err(AppError::State)?;
+        // Os textos seguem para o frontend quando ele existir.
+        let mut texts = Texts::new(&app.settings);
         for outcome in &opened {
             match outcome {
-                Opened::Loaded(..) => {
+                Opened::Loaded(id, bytes) => {
+                    texts.loaded(*id, bytes);
                     tracing::debug!(event = "document.loaded", "documento carregado")
                 }
                 Opened::Failed(_) => tracing::warn!(

@@ -1,0 +1,399 @@
+//! Conteúdo dos documentos (J.10): o motor `rte-text` ligado ao estado.
+//!
+//! O estado de `rte-core` sabe quais documentos existem, se estão carregados, a
+//! revisão e a revisão salva, mas não guarda texto. [`Texts`] guarda um
+//! [`TextEditor`] por documento pronto e mantém as duas contagens em acordo:
+//!
+//! - cada operação que muda o texto registra uma edição no estado;
+//! - desfazer ou refazer até o texto salvo volta a marcar o documento como salvo;
+//! - salvar aplica os ajustes de salvamento, grava pelo estado (com detecção de
+//!   conflito) e só então marca o texto como salvo;
+//! - um documento somente leitura recusa operações que mudariam o texto.
+
+use crate::platform::encoding::{decode, encode};
+use rte_core::{
+    app::{
+        DocumentId, EditorState, ExternalResolution, Request, SaveOutcome, StateError,
+        store::DocumentStore,
+    },
+    config::{self, Settings},
+};
+use rte_text::{EditOptions, LineEnding, SaveOptions, TextEditor};
+use std::collections::HashMap;
+
+/// Texto de um documento e o que é preciso para gravá-lo de volta.
+#[derive(Debug, Clone)]
+pub struct Text {
+    pub editor: TextEditor,
+    /// O arquivo começava com a BOM do UTF-8; ela volta ao salvar.
+    pub bom: bool,
+    /// O arquivo tinha bytes que não são UTF-8 e foi aberto com substituições.
+    pub lossy: bool,
+}
+
+/// Editores de texto dos documentos abertos.
+#[derive(Debug, Clone, Default)]
+pub struct Texts {
+    texts: HashMap<DocumentId, Text>,
+    edit: EditOptions,
+    save: SaveOptions,
+    fallback: LineEnding,
+}
+
+impl Texts {
+    /// Editores configurados por `settings.text`.
+    pub fn new(settings: &Settings) -> Self {
+        let mut texts = Self::default();
+        texts.apply_settings(settings);
+        texts
+    }
+
+    /// Aplica `settings.text` aos editores abertos e aos próximos.
+    pub fn apply_settings(&mut self, settings: &Settings) {
+        let text = &settings.text;
+        self.edit = EditOptions {
+            tab_width: usize::from(text.tab_width),
+            indent_with_tabs: text.indentation == config::Indentation::Tabs,
+            auto_indent: text.auto_indent,
+        };
+        self.save = SaveOptions {
+            trim_trailing_whitespace: text.trim_trailing_whitespace,
+            insert_final_newline: text.insert_final_newline,
+        };
+        self.fallback = match text.line_ending {
+            config::LineEnding::Lf => LineEnding::Lf,
+            config::LineEnding::CrLf => LineEnding::CrLf,
+        };
+        for text in self.texts.values_mut() {
+            text.editor.set_options(self.edit);
+        }
+    }
+
+    pub fn get(&self, id: DocumentId) -> Option<&Text> {
+        self.texts.get(&id)
+    }
+
+    /// Recebe os bytes de um documento recém-carregado ou recarregado,
+    /// substituindo o texto anterior. Arquivos sem fim de linha definido usam
+    /// `text.line-ending`.
+    pub fn loaded(&mut self, id: DocumentId, bytes: &[u8]) -> &Text {
+        let decoded = decode(bytes);
+        let text = Text {
+            editor: TextEditor::from_text(&decoded.text, self.fallback, self.edit),
+            bom: decoded.bom,
+            lossy: decoded.lossy,
+        };
+        self.texts.insert(id, text);
+        &self.texts[&id]
+    }
+
+    /// Cria um documento sem nome com texto vazio.
+    pub fn open_untitled(&mut self, state: &mut EditorState) -> Result<DocumentId, StateError> {
+        let id = state.open_untitled()?;
+        self.texts.insert(
+            id,
+            Text {
+                editor: TextEditor::from_text("", self.fallback, self.edit),
+                bom: false,
+                lossy: false,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Aplica uma operação ao editor do documento e registra no estado a
+    /// edição, se o texto mudou. Movimentos de cursor não registram nada.
+    ///
+    /// Recusa documentos somente leitura ou sem texto carregado
+    /// ([`StateError::DocumentNotReady`]).
+    pub fn edit<R>(
+        &mut self,
+        state: &mut EditorState,
+        id: DocumentId,
+        operation: impl FnOnce(&mut TextEditor) -> R,
+    ) -> Result<R, StateError> {
+        let document = state.document(id).ok_or(StateError::UnknownDocument(id))?;
+        if document.is_read_only() {
+            return Err(StateError::ReadOnly(id));
+        }
+        let text = self
+            .texts
+            .get_mut(&id)
+            .ok_or(StateError::DocumentNotReady(id))?;
+        let before = text.editor.buffer().revision();
+        let result = operation(&mut text.editor);
+        if text.editor.buffer().revision() != before {
+            sync(state, id, &text.editor)?;
+        }
+        Ok(result)
+    }
+
+    /// Salva o documento no caminho dele.
+    ///
+    /// Os ajustes de salvamento (espaços no fim das linhas, quebra final) entram
+    /// no histórico como uma edição e ficam mesmo se a gravação falhar. O texto
+    /// só é marcado como salvo depois de gravado.
+    pub fn save(
+        &mut self,
+        state: &mut EditorState,
+        store: &mut dyn DocumentStore,
+        id: DocumentId,
+    ) -> Result<SaveOutcome, StateError> {
+        let (bytes, revision) = self.prepare(state, id)?;
+        let outcome = state.save(store, id, &bytes, revision)?;
+        self.finish(id, outcome);
+        Ok(outcome)
+    }
+
+    /// Salva o documento num caminho novo, que passa a ser o dele.
+    pub fn save_as(
+        &mut self,
+        state: &mut EditorState,
+        store: &mut dyn DocumentStore,
+        id: DocumentId,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<SaveOutcome, StateError> {
+        let (bytes, revision) = self.prepare(state, id)?;
+        let outcome = state.save_as(store, id, path, &bytes, revision)?;
+        self.finish(id, outcome);
+        Ok(outcome)
+    }
+
+    fn prepare(
+        &mut self,
+        state: &mut EditorState,
+        id: DocumentId,
+    ) -> Result<(Vec<u8>, u64), StateError> {
+        let document = state.document(id).ok_or(StateError::UnknownDocument(id))?;
+        if document.is_read_only() {
+            return Err(StateError::ReadOnly(id));
+        }
+        let save = self.save;
+        let text = self
+            .texts
+            .get_mut(&id)
+            .ok_or(StateError::DocumentNotReady(id))?;
+        let before = text.editor.buffer().revision();
+        let content = text.editor.prepare_save(save);
+        if text.editor.buffer().revision() != before {
+            sync(state, id, &text.editor)?;
+        }
+        let revision = state
+            .document(id)
+            .ok_or(StateError::UnknownDocument(id))?
+            .revision();
+        Ok((encode(&content, text.bom), revision))
+    }
+
+    fn finish(&mut self, id: DocumentId, outcome: SaveOutcome) {
+        if let (SaveOutcome::Saved(_), Some(text)) = (outcome, self.texts.get_mut(&id)) {
+            text.editor.mark_saved();
+        }
+    }
+
+    /// Resolve uma mudança externa. `KeepMine` também faz o texto deixar de
+    /// corresponder ao arquivo, para que desfazer até a versão carregada não o
+    /// marque como salvo. Depois de `Reload` confirmado, os bytes novos chegam
+    /// por [`Texts::loaded`].
+    pub fn resolve_external(
+        &mut self,
+        state: &mut EditorState,
+        id: DocumentId,
+        resolution: ExternalResolution,
+    ) -> Result<Request, StateError> {
+        let request = state.resolve_external(id, resolution)?;
+        if resolution == ExternalResolution::KeepMine
+            && let Some(text) = self.texts.get_mut(&id)
+        {
+            text.editor.forget_saved();
+        }
+        self.retain_ready(state);
+        Ok(request)
+    }
+
+    /// Descarta os textos de documentos que deixaram de estar prontos
+    /// (fechados, ou voltando a carregar para um recarregamento).
+    pub fn retain_ready(&mut self, state: &EditorState) {
+        self.texts.retain(|&id, _| {
+            state
+                .document(id)
+                .is_some_and(|document| document.is_ready())
+        });
+    }
+}
+
+/// Registra a edição e, se o texto voltou ao estado salvo, marca a nova
+/// revisão como salva.
+fn sync(state: &mut EditorState, id: DocumentId, editor: &TextEditor) -> Result<(), StateError> {
+    let revision = state.record_edit(id)?;
+    if !editor.is_modified() {
+        state.mark_saved(id, revision)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::FsStore;
+    use rte_core::{
+        app::{Decision, LoadOutcome, SessionId},
+        modes::Mode,
+    };
+    use std::fs;
+
+    fn running() -> EditorState {
+        let mut state = EditorState::new(SessionId::generate(), Mode::Minimal);
+        state.start().unwrap();
+        state
+    }
+
+    fn open(state: &mut EditorState, texts: &mut Texts, path: &std::path::Path) -> DocumentId {
+        let id = state.open_path(path).unwrap();
+        let LoadOutcome::Loaded(bytes) = state.load(&mut FsStore::new(), id).unwrap() else {
+            panic!("falha ao carregar");
+        };
+        texts.loaded(id, &bytes);
+        id
+    }
+
+    #[test]
+    fn edits_undo_and_save_keep_revisions_in_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "\u{feff}linha  \r\n").unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let id = open(&mut state, &mut texts, &path);
+
+        texts
+            .edit(&mut state, id, |editor| editor.move_document_end(false))
+            .unwrap();
+        assert!(!state.document(id).unwrap().is_modified());
+
+        texts
+            .edit(&mut state, id, |editor| editor.insert("x"))
+            .unwrap();
+        assert!(state.document(id).unwrap().is_modified());
+        texts.edit(&mut state, id, TextEditor::undo).unwrap();
+        assert!(!state.document(id).unwrap().is_modified());
+        texts.edit(&mut state, id, TextEditor::redo).unwrap();
+        assert!(state.document(id).unwrap().is_modified());
+
+        let mut settings = Settings::default();
+        settings.text.trim_trailing_whitespace = true;
+        texts.apply_settings(&settings);
+        let outcome = texts.save(&mut state, &mut FsStore::new(), id).unwrap();
+        assert!(matches!(outcome, SaveOutcome::Saved(_)));
+        assert!(!state.document(id).unwrap().is_modified());
+        assert!(!texts.get(id).unwrap().editor.is_modified());
+        // BOM e CRLF preservados, espaços do fim removidos, quebra final.
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            "\u{feff}linha\r\nx\r\n".as_bytes()
+        );
+
+        texts.edit(&mut state, id, TextEditor::undo).unwrap();
+        assert!(state.document(id).unwrap().is_modified());
+    }
+
+    #[test]
+    fn conflicts_keep_the_text_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "um").unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let id = open(&mut state, &mut texts, &path);
+        texts
+            .edit(&mut state, id, |editor| editor.insert("!"))
+            .unwrap();
+
+        fs::write(&path, "outro programa").unwrap();
+        let outcome = texts.save(&mut state, &mut FsStore::new(), id).unwrap();
+        assert!(matches!(outcome, SaveOutcome::Conflict(_)));
+        assert!(state.document(id).unwrap().is_modified());
+        assert!(texts.get(id).unwrap().editor.is_modified());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "outro programa");
+
+        // Recarregar descarta as alterações depois da confirmação.
+        let request = texts
+            .resolve_external(&mut state, id, ExternalResolution::Reload)
+            .unwrap();
+        if let Request::NeedsConfirmation(confirmation) = request {
+            state
+                .confirm(confirmation.token, Decision::Discard)
+                .unwrap();
+        }
+        texts.retain_ready(&state);
+        assert!(texts.get(id).is_none());
+        let LoadOutcome::Loaded(bytes) = state.load(&mut FsStore::new(), id).unwrap() else {
+            panic!("falha ao recarregar");
+        };
+        assert_eq!(texts.loaded(id, &bytes).editor.text(), "outro programa");
+    }
+
+    #[test]
+    fn keeping_my_version_stays_unsaved_after_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "um").unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let id = open(&mut state, &mut texts, &path);
+        fs::write(&path, "outro programa").unwrap();
+        state.check_external(&mut FsStore::new()).unwrap();
+        texts
+            .resolve_external(&mut state, id, ExternalResolution::KeepMine)
+            .unwrap();
+        texts
+            .edit(&mut state, id, |editor| editor.insert("!"))
+            .unwrap();
+        texts.edit(&mut state, id, TextEditor::undo).unwrap();
+        assert!(state.document(id).unwrap().is_modified());
+    }
+
+    #[test]
+    fn read_only_documents_refuse_edits_but_allow_movement_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("latin1.txt");
+        fs::write(&path, b"caf\xE9").unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let id = open(&mut state, &mut texts, &path);
+        assert!(texts.get(id).unwrap().lossy);
+        assert_eq!(
+            texts
+                .edit(&mut state, id, |editor| editor.insert("x"))
+                .unwrap_err(),
+            StateError::ReadOnly(id)
+        );
+        assert_eq!(
+            texts.save(&mut state, &mut FsStore::new(), id).unwrap_err(),
+            StateError::ReadOnly(id)
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"caf\xE9");
+    }
+
+    #[test]
+    fn untitled_documents_are_saved_with_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = running();
+        let mut texts = Texts::new(&Settings::default());
+        let id = texts.open_untitled(&mut state).unwrap();
+        texts
+            .edit(&mut state, id, |editor| editor.insert("novo"))
+            .unwrap();
+        assert_eq!(
+            texts.save(&mut state, &mut FsStore::new(), id).unwrap_err(),
+            StateError::Untitled(id)
+        );
+        let path = dir.path().join("novo.txt");
+        let outcome = texts
+            .save_as(&mut state, &mut FsStore::new(), id, &path)
+            .unwrap();
+        assert!(matches!(outcome, SaveOutcome::Saved(_)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "novo\n");
+        assert!(!state.document(id).unwrap().is_modified());
+    }
+}

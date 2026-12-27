@@ -43,7 +43,7 @@ binário `rte`, que vai receber disco, logs e frontends.
 
 A Frente J acrescenta o motor de texto `rte-text`: edição por grafemas, desfazer e
 refazer, busca e substituição, e o fim de linha original preservado ao salvar. Ele
-ainda não está ligado aos documentos do editor.
+passou a ser o texto dos documentos na J.10.
 
 A Frente I liga o editor ao sistema: lê e salva arquivos de verdade, lê a
 configuração do usuário e do workspace, restaura a sessão e os recentes, e grava

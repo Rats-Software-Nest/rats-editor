@@ -284,6 +284,7 @@ dependencies = [
  "rats-config",
  "rats-logging",
  "rte-core",
+ "rte-text",
  "tempfile",
  "toml",
  "tracing",

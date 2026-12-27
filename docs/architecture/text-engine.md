@@ -59,8 +59,29 @@ integração).
   `text.trim-trailing-whitespace` e `text.insert-final-newline` da Frente F.
 - `Transaction::inverse` é a peça que liga o motor ao contrato da Frente D, em que
   cada comando reversível guarda o comando que o desfaz.
-- O `Document` da Frente E passa a guardar um `TextEditor` na atividade J.10, que
-  só entra depois de a Frente I ser mesclada (decisão 6).
+- Os documentos ganham texto na J.10, descrita abaixo.
+
+## Texto dos documentos (J.10)
+
+O estado de `rte-core` não guarda texto, e `rte-text` não conhece documentos. A
+ligação fica em `rats_editor::documents::Texts`, que guarda um `TextEditor` por
+documento pronto e mantém em acordo a revisão do estado e o histórico do motor:
+
+- Bytes carregados passam pela decodificação da Frente I. A BOM volta ao salvar,
+  e um arquivo sem fim de linha definido usa `text.line-ending`.
+- `Texts::edit` aplica uma operação ao editor. Se o texto mudou, registra uma
+  edição no estado; movimentos de cursor não registram nada.
+- Desfazer ou refazer até o texto salvo marca o documento como salvo de novo.
+- `save` e `save_as` aplicam os ajustes de salvamento como uma edição, gravam
+  pelo estado (com detecção de conflito) e só então marcam o texto como salvo.
+  Num conflito, o texto continua com as alterações.
+- Manter a versão do editor depois de uma mudança externa faz o histórico
+  esquecer o ponto salvo (`TextEditor::forget_saved`): desfazer até a versão
+  carregada não o marca mais como salvo, porque o arquivo agora é outro.
+- Documentos somente leitura, como arquivos que não são UTF-8, recusam edições
+  e salvamento.
+- `retain_ready` descarta o texto de documentos fechados ou que voltaram a
+  carregar para um recarregamento.
 
 ## Fora desta etapa
 
