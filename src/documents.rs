@@ -31,6 +31,14 @@ pub struct Text {
     pub lossy: bool,
 }
 
+/// Bytes prontos para gravar.
+struct Prepared {
+    bytes: Vec<u8>,
+    revision: u64,
+    /// Texto com os ajustes de salvamento, aplicado só depois de gravar.
+    adjusted: Option<TextEditor>,
+}
+
 /// Editores de texto dos documentos abertos.
 #[derive(Debug, Clone, Default)]
 pub struct Texts {
@@ -151,9 +159,9 @@ impl Texts {
         if document.is_read_only() {
             return Err(StateError::ReadOnly(id));
         }
-        let (bytes, revision) = self.prepare(state, id)?;
-        let outcome = state.save(store, id, &bytes, revision)?;
-        self.finish(id, outcome);
+        let prepared = self.prepare(state, id)?;
+        let outcome = state.save(store, id, &prepared.bytes, prepared.revision)?;
+        self.finish(state, id, outcome, prepared.adjusted)?;
         Ok(outcome)
     }
 
@@ -176,21 +184,17 @@ impl Texts {
             Some(other) => return Err(StateError::AlreadyOpen(other)),
             None => {}
         }
-        let (bytes, revision) = self.prepare(state, id)?;
-        let outcome = state.save_as(store, id, path, &bytes, revision)?;
-        self.finish(id, outcome);
+        let prepared = self.prepare(state, id)?;
+        let outcome = state.save_as(store, id, path, &prepared.bytes, prepared.revision)?;
+        self.finish(state, id, outcome, prepared.adjusted)?;
         Ok(outcome)
     }
 
     /// Aplica os ajustes de salvamento e devolve os bytes e a revisão. Só é
     /// chamado depois das verificações que podem recusar o salvamento, para que
     /// uma recusa não mude o texto.
-    fn prepare(
-        &mut self,
-        state: &mut EditorState,
-        id: DocumentId,
-    ) -> Result<(Vec<u8>, u64), StateError> {
-        editable(state, id)?;
+    fn prepare(&mut self, state: &mut EditorState, id: DocumentId) -> Result<Prepared, StateError> {
+        let read_only = editable(state, id)?;
         let save = self.save;
         let text = self
             .texts
@@ -198,6 +202,22 @@ impl Texts {
             .ok_or(StateError::DocumentNotReady(id))?;
         if text.lossy {
             return Err(StateError::ReadOnly(id));
+        }
+        let bom = text.bom;
+        if read_only {
+            // Somente leitura (salvar como): os ajustes vão para uma cópia, que
+            // só substitui o texto depois de gravada.
+            let mut copy = text.editor.clone();
+            let content = copy.prepare_save(save);
+            let revision = state
+                .document(id)
+                .ok_or(StateError::UnknownDocument(id))?
+                .revision();
+            return Ok(Prepared {
+                bytes: encode(&content, bom),
+                revision,
+                adjusted: Some(copy),
+            });
         }
         let before = text.editor.buffer().revision();
         let content = text.editor.prepare_save(save);
@@ -208,13 +228,33 @@ impl Texts {
             .document(id)
             .ok_or(StateError::UnknownDocument(id))?
             .revision();
-        Ok((encode(&content, text.bom), revision))
+        Ok(Prepared {
+            bytes: encode(&content, bom),
+            revision,
+            adjusted: None,
+        })
     }
 
-    fn finish(&mut self, id: DocumentId, outcome: SaveOutcome) {
-        if let (SaveOutcome::Saved(_), Some(text)) = (outcome, self.texts.get_mut(&id)) {
-            text.editor.mark_saved();
+    fn finish(
+        &mut self,
+        state: &mut EditorState,
+        id: DocumentId,
+        outcome: SaveOutcome,
+        adjusted: Option<TextEditor>,
+    ) -> Result<(), StateError> {
+        let (SaveOutcome::Saved(_), Some(text)) = (outcome, self.texts.get_mut(&id)) else {
+            return Ok(());
+        };
+        if let Some(adjusted) = adjusted {
+            let changed = adjusted.buffer().revision() != text.editor.buffer().revision();
+            text.editor = adjusted;
+            if changed {
+                let revision = state.record_edit(id)?;
+                state.mark_saved(id, revision)?;
+            }
         }
+        text.editor.mark_saved();
+        Ok(())
     }
 
     /// Resolve uma mudança externa. `KeepMine` também faz o texto deixar de
@@ -436,17 +476,31 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ro.txt");
-        fs::write(&path, "texto\n").unwrap();
+        fs::write(&path, "texto  ").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
         let mut state = running();
         let mut texts = Texts::new(&Settings::default());
         let id = open(&mut state, &mut texts, &path);
+        let mut settings = Settings::default();
+        settings.text.trim_trailing_whitespace = true;
+        texts.apply_settings(&settings);
+        // Uma recusa não aplica os ajustes ao texto somente leitura.
+        let missing = dir.path().join("nao-existe/copia.txt");
+        let outcome = texts
+            .save_as(&mut state, &mut FsStore::new(), id, &missing)
+            .unwrap();
+        assert!(matches!(outcome, SaveOutcome::Failed(_)));
+        assert_eq!(texts.get(id).unwrap().editor.text(), "texto  ");
+        assert!(!state.document(id).unwrap().is_modified());
         let copy = dir.path().join("copia.txt");
         let outcome = texts
             .save_as(&mut state, &mut FsStore::new(), id, &copy)
             .unwrap();
         assert!(matches!(outcome, SaveOutcome::Saved(_)));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "texto\n");
+        assert_eq!(texts.get(id).unwrap().editor.text(), "texto\n");
+        assert!(!state.document(id).unwrap().is_modified());
+        assert!(!texts.get(id).unwrap().editor.is_modified());
         texts
             .edit(&mut state, id, |editor| editor.insert("x"))
             .unwrap();
