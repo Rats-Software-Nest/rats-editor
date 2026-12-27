@@ -262,8 +262,13 @@ fn files(state: &EditorState, project: Option<ProjectFiles<'_>>) -> Vec<(String,
             };
             (format!("{name} {}", paths::display(path)), item)
         });
+    let recent_keys: std::collections::HashSet<PathBuf> = state
+        .recent()
+        .iter()
+        .map(|path| crate::paths::normalize(path))
+        .collect();
     let known = |path: &Path| {
-        state.find_path(path).is_some() || state.recent().iter().any(|recent| recent == path)
+        state.find_path(path).is_some() || recent_keys.contains(&crate::paths::normalize(path))
     };
     let project = project
         .into_iter()

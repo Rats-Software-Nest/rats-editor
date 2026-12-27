@@ -17,7 +17,7 @@ use crate::{
         external::ExternalChecks,
         session_file::{save_recent, save_session},
         startup::{self, Opened},
-        workspace::{ListLimits, list, list_children},
+        workspace::{ListLimits, list_children, search_files},
     },
 };
 use keys::{Action, Edit, Motion};
@@ -34,8 +34,8 @@ use rte_core::{
     commands::{CommandId, CommandRegistry, Invocation, Outcome, ids},
     security::{AccessDecision, AccessPolicy},
     ui::{
-        EntryKind, Explorer, Focus, Interface, Level, NotificationId, PaletteAction, PaletteItem,
-        PanelId, ProjectFiles,
+        Explorer, Focus, Interface, Level, NotificationId, PaletteAction, PaletteItem, PanelId,
+        ProjectFiles,
     },
 };
 use rte_text::{Position, Selection};
@@ -47,6 +47,9 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+
+/// Idade máxima da listagem de arquivos do workspace usada pela paleta.
+const PROJECT_REFRESH: Duration = Duration::from_secs(30);
 
 /// Itens visíveis da paleta de uma vez.
 pub(crate) const PALETTE_ROWS: usize = 12;
@@ -103,8 +106,13 @@ pub struct Viewer {
     viewport: Cell<(usize, usize)>,
     pending: Option<Pending>,
     pub(crate) prompt: Option<Prompt>,
-    /// Arquivos do workspace (relativos à raiz) listados ao abrir a paleta.
+    /// Arquivos do workspace (relativos à raiz) para a paleta, e quando foram
+    /// listados: a listagem é refeita só depois de [`PROJECT_REFRESH`].
     project_files: Vec<PathBuf>,
+    project_listed: Option<Instant>,
+    /// Resultados da última consulta da paleta, para não refazer a busca a
+    /// cada desenho e tecla.
+    palette_cache: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<PaletteItem>>)>>,
     /// Ignora a repetição da tecla que fechou a pergunta, para Enter segurado
     /// não virar novas linhas no documento.
     swallow_repeat: bool,
@@ -154,6 +162,8 @@ impl Viewer {
             prompt: None,
             swallow_repeat: false,
             project_files: Vec::new(),
+            project_listed: None,
+            palette_cache: std::cell::RefCell::new(None),
             message: None,
             closing: None,
             entries: Vec::new(),
@@ -244,7 +254,11 @@ impl Viewer {
         // A confirmação vale só para a ação seguinte: repetir a ação que a pediu
         // (num novo toque, nunca por tecla segurada) descarta; qualquer outra a
         // cancela, para o aviso nunca sumir com o descarte ainda armado.
-        if let Some(pending) = self.pending.take() {
+        // Abrir a paleta mantém o pedido: o comando pode ser escolhido de novo.
+        if let Some(pending) = self
+            .pending
+            .take_if(|_| !matches!(action, Action::Palette(_)))
+        {
             if pending.trigger == action && !repeat {
                 self.confirm_discard(pending.token);
                 return;
@@ -293,15 +307,14 @@ impl Viewer {
 
     /// Abre a paleta e relista os arquivos do workspace para a busca.
     fn open_palette(&mut self, query: &str) {
-        self.project_files = match &self.root {
-            Some(root) => list(root, ListLimits::default())
-                .entries
-                .into_iter()
-                .filter(|entry| entry.kind == EntryKind::File)
-                .map(|entry| entry.path)
-                .collect(),
-            None => Vec::new(),
-        };
+        let stale = self
+            .project_listed
+            .is_none_or(|listed| listed.elapsed() >= PROJECT_REFRESH);
+        if stale && let Some(root) = &self.root {
+            self.project_files = search_files(root, ListLimits::default());
+            self.project_listed = Some(Instant::now());
+        }
+        self.palette_cache.replace(None);
         self.interface.open_palette(query);
     }
 
@@ -313,11 +326,20 @@ impl Viewer {
     }
 
     /// Resultados da paleta aberta.
-    pub(crate) fn palette_results(&self) -> Vec<PaletteItem> {
-        self.interface
-            .palette()
-            .map(|palette| palette.results_with(&self.app.state, &self.commands, self.project()))
-            .unwrap_or_default()
+    pub(crate) fn palette_results(&self) -> std::rc::Rc<Vec<PaletteItem>> {
+        let Some(palette) = self.interface.palette() else {
+            return Default::default();
+        };
+        if let Some((query, results)) = &*self.palette_cache.borrow()
+            && query == palette.query()
+        {
+            return results.clone();
+        }
+        let results =
+            std::rc::Rc::new(palette.results_with(&self.app.state, &self.commands, self.project()));
+        self.palette_cache
+            .replace(Some((palette.query().to_owned(), results.clone())));
+        results
     }
 
     /// Tecla com a paleta aberta.
@@ -335,8 +357,16 @@ impl Viewer {
             }
             Key::Up => palette.move_selection(-1, count),
             Key::Down => palette.move_selection(1, count),
-            Key::PageUp => palette.move_selection(-(PALETTE_ROWS as isize), count),
-            Key::PageDown => palette.move_selection(PALETTE_ROWS as isize, count),
+            Key::PageUp | Key::PageDown if count > 0 => {
+                // Paginar para nas pontas em vez de dar a volta.
+                let current = palette.selected().min(count - 1);
+                let target = if chord.key == Key::PageUp {
+                    current.saturating_sub(PALETTE_ROWS)
+                } else {
+                    (current + PALETTE_ROWS).min(count - 1)
+                };
+                palette.move_selection(target as isize - current as isize, count);
+            }
             Key::Backspace => {
                 let mut query = palette.query().to_owned();
                 query.pop();
@@ -345,7 +375,9 @@ impl Viewer {
             Key::Enter => {
                 self.swallow_repeat = true;
                 let action = self.interface.palette().and_then(|palette| {
-                    palette.accept_with(&self.app.state, &self.commands, self.project())
+                    let results = self.palette_results();
+                    let index = palette.selected().min(results.len().checked_sub(1)?);
+                    results.get(index).map(|item| item.action.clone())
                 });
                 if let Some(action) = action {
                     self.accept_palette(action);
@@ -375,7 +407,10 @@ impl Viewer {
         match action {
             PaletteAction::Command(id) => self.palette_command(id),
             PaletteAction::Document(id) => match self.app.state.activate(id) {
-                Ok(()) => self.follow_cursor(id),
+                Ok(()) => {
+                    self.interface.focus_editor();
+                    self.follow_cursor(id);
+                }
                 Err(error) => self.message = Some(self.describe(&error)),
             },
             PaletteAction::Open(path) => self.open_file(path),
@@ -397,11 +432,21 @@ impl Viewer {
             ));
             return;
         }
+        // Escolher de novo o comando que pediu a confirmação descarta, como
+        // repetir o atalho; qualquer outro comando a cancela.
+        let invocation = Invocation::new(id);
+        if let Some(pending) = self.pending.take() {
+            if pending.trigger == Action::Command(invocation.clone()) {
+                self.confirm_discard(pending.token);
+                return;
+            }
+            let _ = self.app.state.confirm(pending.token, Decision::Cancel);
+        }
         match id {
             ids::NEW_DOCUMENT => self.new_document(),
             ids::RELOAD_EXTERNAL => self.resolve_external(ExternalResolution::Reload),
             ids::KEEP_LOCAL => self.resolve_external(ExternalResolution::KeepMine),
-            _ => self.command(Invocation::new(id)),
+            _ => self.command(invocation),
         }
     }
 
@@ -720,7 +765,7 @@ impl Viewer {
             Ok(executed) => match executed.outcome {
                 Outcome::NeedsConfirmation(confirmation) => {
                     self.message = Some(format!(
-                        "{} documento(s) com alterações não salvas. Repita o atalho para descartar ou Esc para cancelar.",
+                        "{} documento(s) com alterações não salvas. Repita o atalho (ou o comando) para descartar, Esc cancela.",
                         confirmation.affected.len()
                     ));
                     self.pending = Some(Pending {

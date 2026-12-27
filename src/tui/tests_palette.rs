@@ -105,3 +105,74 @@ fn commands_with_arguments_explain_why_they_wait() {
         lines.join("\n")
     );
 }
+
+#[test]
+fn paging_stops_at_the_ends() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    key(&mut viewer, Key::Function(1), Modifiers::default());
+    let count = viewer.palette_results().len();
+    assert!(count > PALETTE_ROWS);
+    for _ in 0..5 {
+        key(&mut viewer, Key::PageDown, Modifiers::default());
+    }
+    assert_eq!(viewer.interface().palette().unwrap().selected(), count - 1);
+    key(&mut viewer, Key::PageUp, Modifiers::default());
+    assert_eq!(
+        viewer.interface().palette().unwrap().selected(),
+        count - 1 - PALETTE_ROWS
+    );
+    for _ in 0..5 {
+        key(&mut viewer, Key::PageUp, Modifiers::default());
+    }
+    assert_eq!(viewer.interface().palette().unwrap().selected(), 0);
+}
+
+#[test]
+fn the_selection_stays_visible_on_short_terminals() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Function(1), Modifiers::default());
+    for _ in 0..6 {
+        key(&mut viewer, Key::Down, Modifiers::default());
+    }
+    let results = viewer.palette_results();
+    let selected = &results[6].label;
+    let (lines, _) = screen(&viewer, 100, 7);
+    assert!(
+        lines.join("\n").contains(selected.as_str()),
+        "{}",
+        lines.join("\n")
+    );
+}
+
+#[test]
+fn quitting_from_the_palette_can_be_confirmed_there() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('x'), Modifiers::default());
+    for _ in 0..2 {
+        key(&mut viewer, Key::Function(1), Modifiers::default());
+        type_query(&mut viewer, "app.quit");
+        key(&mut viewer, Key::Enter, Modifiers::default());
+    }
+    assert_eq!(
+        viewer.app.state.lifecycle(),
+        rte_core::app::Lifecycle::Closed
+    );
+}
+
+#[test]
+fn picking_an_open_document_focuses_the_text() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    screen(&viewer, 100, 12);
+    key(&mut viewer, Key::Char('e'), ctrl());
+    key(&mut viewer, Key::Char('p'), ctrl());
+    type_query(&mut viewer, "readme");
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert!(matches!(
+        viewer.interface().focus(&viewer.app.state),
+        Focus::Editor
+    ));
+}

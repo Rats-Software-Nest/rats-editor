@@ -130,9 +130,13 @@ conteúdo) mostram "ainda indisponível" até existirem as bibliotecas de
 símbolos e busca.
 
 A busca de arquivos inclui, além dos abertos e recentes, os arquivos do
-workspace (`ProjectFiles` no `rte-core`), listados com os limites da Frente I
-cada vez que a paleta abre. Setas e PgUp/PgDn movem a seleção, Enter executa,
-Backspace apaga e Esc fecha.
+workspace (`ProjectFiles` no `rte-core`), listados por
+`platform::workspace::search_files` sem `target`, `node_modules` e pastas
+ocultas. A listagem é refeita ao abrir a paleta se tiver mais de 30 s, e os
+resultados de cada consulta ficam guardados até ela mudar. Setas movem a
+seleção (dando a volta), PgUp/PgDn paginam até as pontas, Enter executa,
+Backspace apaga e Esc fecha. Abrir a paleta não cancela uma confirmação
+pendente: escolher de novo o comando que a pediu descarta.
 
 Comandos que mexem no texto (novo documento, recarregar, manter a versão)
 passam pelos mesmos caminhos dos atalhos. Comandos com argumentos obrigatórios

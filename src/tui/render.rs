@@ -453,9 +453,13 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
     let theme = &viewer.theme;
     let results = viewer.palette_results();
     let width = area.width.saturating_sub(4).clamp(10, 90);
-    let shown = results.len().min(PALETTE_ROWS);
-    // Consulta, separador e pelo menos uma linha de resultado ou aviso.
-    let height = (3 + shown.max(1) as u16).min(area.height);
+    // Consulta, separador e pelo menos uma linha de resultado ou aviso; em
+    // terminais baixos cabem menos linhas.
+    let height = (2 + results.len().clamp(1, PALETTE_ROWS) as u16).min(area.height);
+    let shown = results
+        .len()
+        .min(PALETTE_ROWS)
+        .min(usize::from(height.saturating_sub(2)));
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + u16::from(area.height > height + 1);
     let frame = Rect::new(x, y, width, height);
@@ -499,7 +503,7 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
         }
     } else {
         let selected = palette.selected().min(results.len() - 1);
-        let top = selected.saturating_sub(PALETTE_ROWS - 1);
+        let top = selected.saturating_sub(shown.saturating_sub(1));
         let highlight = surface.bg(ui(theme, "selection"));
         for (row, item) in results.iter().enumerate().skip(top).take(shown) {
             let line_y = first_row + (row - top) as u16;
