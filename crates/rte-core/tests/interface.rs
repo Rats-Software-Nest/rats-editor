@@ -9,7 +9,7 @@ use rte_core::{
     ui::{
         Dialog, DialogKind, Dock, Entry, EntryKind, Explorer, Focus, Interface, Level,
         NOTIFICATION_LIMIT, Notifications, Orientation, PaletteAction, PaletteKind, PanelId, Part,
-        Response, fuzzy_score,
+        ProjectFiles, Response, fuzzy_score,
     },
 };
 use std::{collections::HashSet, io, path::PathBuf};
@@ -454,6 +454,44 @@ fn palette_files_lines_and_help() {
     ui.palette_mut().unwrap().set_query("@x");
     assert!(ui.palette().unwrap().results(&state, &registry).is_empty());
     assert_eq!(ui.palette().unwrap().accept(&state, &registry), None);
+}
+
+#[test]
+fn palette_searches_project_files() {
+    let mut state = running(Mode::Development);
+    let registry = CommandRegistry::builtin();
+    let open = ready(&mut state, "/p/src/main.rs");
+    let files = [
+        PathBuf::from("src/main.rs"),
+        PathBuf::from("src/app/state.rs"),
+        PathBuf::from("Cargo.toml"),
+    ];
+    let project = Some(ProjectFiles {
+        root: std::path::Path::new("/p"),
+        files: &files,
+    });
+    let mut ui = Interface::new();
+    ui.open_palette("");
+    let all = ui
+        .palette()
+        .unwrap()
+        .results_with(&state, &registry, project);
+    // O arquivo aberto aparece uma vez só, como documento.
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].action, PaletteAction::Document(open));
+    ui.palette_mut().unwrap().set_query("state");
+    let found = ui
+        .palette()
+        .unwrap()
+        .results_with(&state, &registry, project);
+    assert_eq!(found[0].label, "state.rs");
+    assert_eq!(found[0].detail, "src/app/state.rs");
+    assert_eq!(
+        ui.palette()
+            .unwrap()
+            .accept_with(&state, &registry, project),
+        Some(PaletteAction::Open(PathBuf::from("/p/src/app/state.rs")))
+    );
 }
 
 #[test]

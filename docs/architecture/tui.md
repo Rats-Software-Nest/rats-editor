@@ -3,8 +3,8 @@
 A tela do `rte` no terminal fica em `rats_editor::tui`. A parte 1 trouxe o
 visualizador (abrir, navegar, trocar de modo e de aba); a parte 2 trouxe a
 edição: digitar, apagar, recuar, desfazer, refazer, salvar e resolver mudanças
-externas. Paleta, realce de sintaxe, diálogos desenhados e mouse completo vêm
-nas próximas partes.
+externas; a parte 3 trouxe a paleta de comandos. Realce de sintaxe, diálogos
+desenhados e mouse completo vêm nas próximas partes.
 
 ## Bibliotecas
 
@@ -59,6 +59,9 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Ctrl+N | novo documento sem nome |
 | Ctrl+R | recarregar depois de uma mudança externa (confirma se há alterações) |
 | Ctrl+K | manter a versão do editor depois de uma mudança externa |
+| Ctrl+P | paleta: arquivos abertos, recentes e do projeto |
+| F1 ou Ctrl+Shift+P | paleta de comandos |
+| Ctrl+G | paleta: ir para linha (`:linha` ou `:linha:coluna`) |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
 Atalhos de comando só valem no toque: segurar a tecla repete só digitação,
@@ -117,3 +120,21 @@ marcas de direção por `·` usada no texto.
 `src/tui/tests.rs` monta um projeto temporário e desenha a tela num
 `TestBackend` do Ratatui, conferindo o texto de cada linha. O roteiro manual
 está em `prompts/frente-k-tui.md`.
+
+## Paleta (K.06)
+
+A paleta desenha a `Palette` da Frente G sobre o topo da tela. O prefixo da
+consulta escolhe o que se busca, como no catálogo funcional: sem prefixo
+arquivos, `>` comandos, `:` linha e `?` ajuda. `@`, `#` e `/` (símbolos e
+conteúdo) mostram "ainda indisponível" até existirem as bibliotecas de
+símbolos e busca.
+
+A busca de arquivos inclui, além dos abertos e recentes, os arquivos do
+workspace (`ProjectFiles` no `rte-core`), listados com os limites da Frente I
+cada vez que a paleta abre. Setas e PgUp/PgDn movem a seleção, Enter executa,
+Backspace apaga e Esc fecha.
+
+Comandos que mexem no texto (novo documento, recarregar, manter a versão)
+passam pelos mesmos caminhos dos atalhos. Comandos com argumentos obrigatórios
+(trocar de modo por nome, mostrar uma região) avisam que a paleta ainda não
+pede argumentos; os modos têm comandos próprios sem argumentos.

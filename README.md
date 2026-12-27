@@ -51,7 +51,8 @@ logs. Detalhes em `docs/architecture/platform.md`.
 
 A Frente K traz a tela no terminal, com abas, explorador, numeração de linhas e
 barra de status conforme as regiões do modo, e edição de texto com desfazer e
-salvar. `cargo run -- --dev .` abre o repositório; Ctrl+S salva e Ctrl+Q sai.
+salvar, e paleta de comandos. `cargo run -- --dev .` abre o repositório;
+Ctrl+P busca arquivos, F1 busca comandos, Ctrl+S salva e Ctrl+Q sai.
 Detalhes e atalhos em `docs/architecture/tui.md`.
 
 ## Compilar e consultar o CLI

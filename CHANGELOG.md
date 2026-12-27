@@ -36,6 +36,10 @@
   selecionar tudo, duplicar e mover linhas, salvar com Ctrl+S, "Salvar como"
   na linha de avisos para documentos sem nome, novo documento, e recarregar ou
   manter a versão do editor depois de uma mudança externa.
+- Frente K (parte 3): paleta de comandos no terminal. Ctrl+P busca arquivos
+  abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
+  Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
+  `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.
