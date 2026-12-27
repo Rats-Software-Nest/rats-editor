@@ -76,7 +76,10 @@ digita minúsculas, e colar com o terminal em modo de colagem não insere nada.
 
 Ctrl+S grava pelo contrato da Frente I. Um documento sem nome abre a pergunta
 "Salvar como" na linha de avisos: caminhos relativos partem da raiz do
-workspace (ou da pasta atual), Enter grava e Esc cancela. Se o arquivo mudou
+workspace (ou da pasta atual), Enter grava e Esc cancela. O destino passa pela
+política de acesso (`check_save`): links para fora do projeto são recusados
+como na abertura. Um arquivo existente só é substituído com um segundo Enter.
+Segurar Enter ou Esc ao fechar a pergunta não chega ao documento. Se o arquivo mudou
 fora do editor, nada é gravado e o aviso oferece Ctrl+R (recarregar) ou Ctrl+K
 (manter a sua versão; o próximo Ctrl+S grava por cima). Documentos somente
 leitura recusam edições com um aviso, mas o cursor e a seleção continuam

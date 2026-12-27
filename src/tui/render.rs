@@ -127,7 +127,15 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
 /// notificação mais recente.
 fn notice(viewer: &Viewer) -> Option<(String, Level)> {
     if let Some(prompt) = &viewer.prompt {
-        return Some((format!("{}{}", prompt.label, prompt.input), Level::Info));
+        // O aviso da pergunta (arquivo existente, caminho recusado) vem depois
+        // do texto digitado, para o cursor continuar no fim dele.
+        return Some(match &viewer.message {
+            Some(message) => (
+                format!("{}{}   {message}", prompt.label, prompt.input),
+                Level::Warning,
+            ),
+            None => (format!("{}{}", prompt.label, prompt.input), Level::Info),
+        });
     }
     if let Some(message) = &viewer.message {
         let level = if viewer.pending.is_some() {

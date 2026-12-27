@@ -13,7 +13,7 @@ pub mod text;
 use crate::{
     documents::Texts,
     platform::{
-        Directories, FsStore,
+        Directories, FsStore, access,
         external::ExternalChecks,
         session_file::{save_recent, save_session},
         startup::{self, Opened},
@@ -32,7 +32,7 @@ use rte_core::{
         Lifecycle, LoadState, Request, SaveFailure, SaveOutcome, SessionSnapshot, StateError,
     },
     commands::{CommandRegistry, Invocation, Outcome, ids},
-    security::AccessPolicy,
+    security::{AccessDecision, AccessPolicy},
     ui::{Explorer, Focus, Interface, Level, NotificationId, PanelId},
 };
 use std::{
@@ -73,6 +73,8 @@ pub(crate) struct Prompt {
     pub label: &'static str,
     pub input: String,
     document: DocumentId,
+    /// Destino existente cuja substituição o próximo Enter confirma.
+    replace: Option<PathBuf>,
 }
 
 /// Estado do frontend de terminal.
@@ -94,6 +96,9 @@ pub struct Viewer {
     viewport: Cell<(usize, usize)>,
     pending: Option<Pending>,
     pub(crate) prompt: Option<Prompt>,
+    /// Ignora a repetição da tecla que fechou a pergunta, para Enter segurado
+    /// não virar novas linhas no documento.
+    swallow_repeat: bool,
     message: Option<String>,
     /// Sessão capturada antes de sair, que fecha os documentos.
     closing: Option<SessionSnapshot>,
@@ -138,6 +143,7 @@ impl Viewer {
             viewport: Cell::new((20, 80)),
             pending: None,
             prompt: None,
+            swallow_repeat: false,
             message: None,
             closing: None,
             entries: Vec::new(),
@@ -189,6 +195,11 @@ impl Viewer {
     fn handle(&mut self, input: Input) -> Update {
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
+                if state == KeyState::Press {
+                    self.swallow_repeat = false;
+                } else if self.swallow_repeat {
+                    return Update::Idle;
+                }
                 if self.prompt.is_some() {
                     self.prompt_key(chord);
                 } else if let Some(action) = keys::classic(chord) {
@@ -213,6 +224,10 @@ impl Viewer {
     }
 
     fn act(&mut self, action: Action, repeat: bool) {
+        if repeat && self.pending.as_ref().is_some_and(|p| p.trigger == action) {
+            // Segurar o atalho não confirma nem cancela o pedido.
+            return;
+        }
         self.message = None;
         // A confirmação vale só para a ação seguinte: repetir a ação que a pediu
         // (num novo toque, nunca por tecla segurada) descarta; qualquer outra a
@@ -324,6 +339,7 @@ impl Viewer {
                 label: "Salvar como: ",
                 input: String::new(),
                 document: id,
+                replace: None,
             });
             return;
         }
@@ -352,50 +368,88 @@ impl Viewer {
 
     /// Tecla com a pergunta de uma linha aberta.
     fn prompt_key(&mut self, chord: rats_input::Chord) {
+        self.message = None;
         let Some(prompt) = self.prompt.as_mut() else {
             return;
         };
         match chord.key {
-            rats_input::Key::Escape => self.prompt = None,
+            rats_input::Key::Escape => {
+                self.prompt = None;
+                self.swallow_repeat = true;
+            }
             rats_input::Key::Backspace => {
                 prompt.input.pop();
+                prompt.replace = None;
             }
             rats_input::Key::Enter => {
-                let Some(prompt) = self.prompt.take() else {
-                    return;
-                };
-                let input = prompt.input.trim();
-                if input.is_empty() {
-                    return;
-                }
-                let mut path = PathBuf::from(input);
-                if path.is_relative() {
-                    let base = self
-                        .root
-                        .clone()
-                        .or_else(|| std::env::current_dir().ok())
-                        .unwrap_or_default();
-                    path = base.join(path);
-                }
-                let id = prompt.document;
-                let result = self
-                    .texts
-                    .save_as(&mut self.app.state, &mut self.store, id, path);
-                self.report_save(id, result);
+                self.swallow_repeat = true;
+                self.confirm_prompt();
             }
             _ => {
                 if let Some(ch) = keys::typed(chord)
                     && !ch.is_control()
                 {
                     prompt.input.push(ch);
+                    prompt.replace = None;
                 }
             }
         }
     }
 
+    /// Enter na pergunta "Salvar como": confere a política de acesso, pede
+    /// confirmação para substituir um arquivo existente e grava.
+    fn confirm_prompt(&mut self) {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        let input = prompt.input.trim();
+        if input.is_empty() {
+            return;
+        }
+        let mut path = PathBuf::from(input);
+        if path.is_relative() {
+            let base = self
+                .root
+                .clone()
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            path = base.join(path);
+        }
+        let id = prompt.document;
+        let denied = match access::resolved_target(&path) {
+            Ok(resolved) => !matches!(
+                self.access.check_save(&path, &resolved),
+                AccessDecision::Allow
+            ),
+            Err(_) => {
+                self.message = Some("A pasta de destino não existe.".into());
+                return;
+            }
+        };
+        if denied {
+            self.message =
+                Some("Esse caminho não pode ser gravado (link para fora do projeto ou caminho inválido).".into());
+            return;
+        }
+        if path.exists() && prompt.replace.as_ref() != Some(&path) {
+            self.message =
+                Some("Esse arquivo já existe. Enter de novo substitui, Esc cancela.".into());
+            prompt.replace = Some(path);
+            return;
+        }
+        self.prompt = None;
+        let result = self
+            .texts
+            .save_as(&mut self.app.state, &mut self.store, id, path);
+        self.report_save(id, result);
+    }
+
     fn new_document(&mut self) {
         match self.texts.open_untitled(&mut self.app.state) {
-            Ok(id) => self.follow_cursor(id),
+            Ok(id) => {
+                self.interface.focus_editor();
+                self.follow_cursor(id);
+            }
             Err(error) => self.message = Some(self.describe(&error)),
         }
     }
