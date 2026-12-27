@@ -34,7 +34,17 @@ rte-text = { path = "crates/rte-text", version = "0.1.0-alpha.1" }
 rats-config = { git = "https://github.com/Rats-Software-Nest/rats-config", tag = "v0.1.1", version = "0.1.1" }
 rats-logging = { git = "https://github.com/Rats-Software-Nest/rats-logging", tag = "v0.1.0", version = "0.1.0", features = ["panic-hook"] }
 toml = "1.2.3"
+ratatui = { version = "0.30.2", default-features = false, features = ["std"] }
+# Mesma referência que rats-terminal e rats-widgets usam (rats-dependencias-git).
+rats-core = { git = "https://github.com/Rats-Software-Nest/rats-core", rev = "94bf7655a67a9447ab08fd4b23e8ec194d745900", version = "0.1.0" }
+rats-input = { git = "https://github.com/Rats-Software-Nest/rats-input", tag = "v0.1.1", version = "0.1.1" }
+rats-runtime = { git = "https://github.com/Rats-Software-Nest/rats-runtime", rev = "d91f062dec9b3e757de1da8f6969030fb4f3455b", version = "0.1.0" }
+rats-terminal = { git = "https://github.com/Rats-Software-Nest/rats-terminal", rev = "4f6f6ad5330b7ce4f2c8eabc45143f57678802d9", version = "0.1.0" }
+rats-theme = { git = "https://github.com/Rats-Software-Nest/rats-theme", rev = "04ceb380c8b002c3250587f7d6be816a91709960", version = "0.1.1" }
+rats-widgets = { git = "https://github.com/Rats-Software-Nest/rats-widgets", rev = "a2b58dc2177bd77260ce01de32e251c13bda991a", version = "0.1.0" }
 tracing = "0.1.41"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

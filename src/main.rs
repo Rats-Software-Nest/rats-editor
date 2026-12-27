@@ -10,12 +10,14 @@ use rats_editor::platform::{
     settings_files::{FileIssue, load_settings},
     startup::{self, Opened},
 };
+use rats_editor::tui::{self, Viewer};
 use rte_core::{
     app::{IDENTITY, SessionId},
     cli::{self, Action, LaunchOptions},
     config::LoggingPolicy,
     diagnostics::LogContract,
     error::ErrorCode,
+    frontend::Presentation,
 };
 use std::{
     env,
@@ -85,7 +87,6 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
         let access = startup::access_policy(&app, root.as_deref());
         let opened = startup::load_pending(&mut app.state, &mut FsStore::new(), &access)
             .map_err(AppError::State)?;
-        // Os textos seguem para o frontend quando ele existir.
         let mut texts = Texts::new(&app.settings);
         for outcome in &opened {
             match outcome {
@@ -102,13 +103,14 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
                 }
             }
         }
-        app.start().map_err(AppError::Initialization)?;
-        if let Some(dirs) = &dirs
-            && let Err(error) = startup::persist(&app.state, dirs)
-        {
-            tracing::warn!(event = "session.save-failed", kind = ?error.kind(), "falha ao gravar a sessão");
-        }
-        Ok(())
+        app.start_with(|presentation| match presentation {
+            Presentation::Tui if tui::available() => Ok(()),
+            other => Err(other),
+        })
+        .map_err(AppError::Initialization)?;
+        // A sessão é gravada pelo frontend ao sair, antes de os documentos
+        // serem fechados.
+        tui::run(Viewer::new(app, texts, root.clone(), dirs.clone())).map_err(AppError::Frontend)
     })();
     if let Err(error) = &result {
         tracing::error!(event = "app.failed", code = error.code(), "{error}");

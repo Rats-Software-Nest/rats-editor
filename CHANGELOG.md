@@ -25,6 +25,12 @@
   salvar aplica os ajustes de salvamento e preserva BOM e fim de linha; manter a
   versão do editor depois de uma mudança externa esquece o ponto salvo
   (`TextEditor::forget_saved`); documentos somente leitura recusam edições.
+- Frente K (parte 1): primeira tela no terminal com `rats-runtime`,
+  `rats-terminal` e `rats-widgets`. Visualizador somente leitura com abas,
+  explorador lido sob demanda, numeração de linhas, barra de status, troca de
+  modo e de documento, movimento do cursor e seleção, confirmação de
+  alterações não salvas na linha de avisos e sessão gravada ao sair.
+  `Application::start_with` permite ao executável decidir o frontend.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.
