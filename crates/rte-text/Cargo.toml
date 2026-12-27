@@ -11,3 +11,9 @@ publish.workspace = true
 # Não pode depender de rte-core nem do rats-editor: o crate deve poder virar
 # biblioteca compartilhada só mudando de repositório (scripts/check-crates.sh).
 [dependencies]
+ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+
+[dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }

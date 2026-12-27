@@ -41,6 +41,10 @@ O plano de integração começa com a I.00, que organiza o repositório em três
 `rte-core` (núcleo, só com a biblioteca padrão), `rte-text` (motor de texto) e o
 binário `rte`, que vai receber disco, logs e frontends.
 
+A Frente J acrescenta o motor de texto `rte-text`: edição por grafemas, desfazer e
+refazer, busca e substituição, e o fim de linha original preservado ao salvar. Ele
+ainda não está ligado aos documentos do editor.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
@@ -58,6 +62,7 @@ cargo run --locked --jobs 5 -- --version
 - [Comandos](docs/architecture/commands.md)
 - [Documentos](docs/architecture/documents.md)
 - [Organização em crates](docs/architecture/workspace.md)
+- [Motor de texto](docs/architecture/text-engine.md)
 - [Desenvolvimento e documentação](docs/development/contributing.md)
 - [Referência e diagnóstico](docs/reference/cli.md)
 - [Histórico de alterações](CHANGELOG.md)
