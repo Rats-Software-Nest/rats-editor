@@ -1,7 +1,7 @@
 //! Erros do executável `rte`.
 
 use rte_core::{
-    app::InitializationError,
+    app::{InitializationError, StateError},
     error::{ArgumentError, ConfigurationError, ErrorCode},
 };
 use std::{error::Error, fmt, io};
@@ -12,6 +12,7 @@ pub enum AppError {
     Arguments(ArgumentError),
     Configuration(ConfigurationError),
     Initialization(InitializationError),
+    State(StateError),
     Execution(io::Error),
 }
 
@@ -19,7 +20,10 @@ impl AppError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Arguments(_) => 2,
-            Self::Configuration(_) | Self::Initialization(_) | Self::Execution(_) => 1,
+            Self::Configuration(_)
+            | Self::Initialization(_)
+            | Self::State(_)
+            | Self::Execution(_) => 1,
         }
     }
 }
@@ -30,6 +34,7 @@ impl fmt::Display for AppError {
             Self::Arguments(error) => write!(f, "{error}. Consulte rte --help."),
             Self::Configuration(error) => write!(f, "configuração de inicialização: {error}"),
             Self::Initialization(error) => write!(f, "inicialização: {error}"),
+            Self::State(error) => write!(f, "estado do editor: {error}"),
             Self::Execution(_) => f.write_str("falha ao escrever na saída padrão"),
         }
     }
@@ -41,6 +46,7 @@ impl Error for AppError {
             Self::Arguments(error) => error,
             Self::Configuration(error) => error,
             Self::Initialization(error) => error,
+            Self::State(error) => error,
             Self::Execution(error) => error,
         })
     }
@@ -52,6 +58,7 @@ impl ErrorCode for AppError {
             Self::Arguments(error) => error.code(),
             Self::Configuration(error) => error.code(),
             Self::Initialization(error) => error.code(),
+            Self::State(error) => error.code(),
             Self::Execution(_) => "app.output-failed",
         }
     }

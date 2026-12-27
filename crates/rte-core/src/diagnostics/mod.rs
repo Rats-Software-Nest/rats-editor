@@ -256,7 +256,8 @@ impl LogContract {
     pub fn new(policy: &LoggingPolicy, session: SessionId) -> Self {
         Self {
             application: IDENTITY.name,
-            session_id: session.to_string(),
+            // Só ASCII: o `rats-logging` recusa identificadores com espaço ou acento.
+            session_id: format!("{:016x}", session.get()),
             level: policy.level,
             file: policy
                 .directory

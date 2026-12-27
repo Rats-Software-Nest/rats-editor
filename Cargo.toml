@@ -24,5 +24,16 @@ publish.workspace = true
 name = "rte"
 path = "src/main.rs"
 
+[lib]
+name = "rats_editor"
+path = "src/lib.rs"
+
 [dependencies]
 rte-core = { path = "crates/rte-core", version = "0.1.0-alpha.1" }
+rats-config = { git = "https://github.com/Rats-Software-Nest/rats-config", tag = "v0.1.1", version = "0.1.1" }
+rats-logging = { git = "https://github.com/Rats-Software-Nest/rats-logging", tag = "v0.1.0", version = "0.1.0", features = ["panic-hook"] }
+toml = "1.2.3"
+tracing = "0.1.41"
+
+[dev-dependencies]
+tempfile = "3"

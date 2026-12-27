@@ -13,6 +13,13 @@
   recuar, duplicar e mover linhas, desfazer e refazer com agrupamento e marca de
   texto salvo, busca e substituição literal, fim de linha preservado e ajustes ao
   salvar. Testes de propriedade e medições com arquivos de 1 MB e 50 MB.
+- Frente I: biblioteca `rats_editor` com o módulo `platform`. Leitura e salvamento
+  atômico em disco com detecção de conflito, permissões e links preservados;
+  arquivos que não são UTF-8 abrem somente leitura; verificação de alterações
+  externas ao focar e a cada 2 s; raiz do workspace e listagem para o explorador;
+  configuração do usuário e do workspace em TOML pelo `rats-config`; sessão e
+  recentes no diretório de estado; logs em arquivo pelo `rats-logging`. O ID de
+  sessão nos logs passou a ser só hexadecimal.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.

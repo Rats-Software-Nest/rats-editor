@@ -25,6 +25,7 @@ architecture/security
 architecture/review
 architecture/workspace
 architecture/text-engine
+architecture/platform
 development/contributing
 changelog
 fundacao-rust

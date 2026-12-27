@@ -204,6 +204,24 @@ impl EditorState {
         &self.recent
     }
 
+    /// Restaura a lista de recentes lida de uma sessão anterior, na ordem dada.
+    /// Caminhos repetidos ficam só na primeira posição e a lista é cortada em
+    /// [`RECENT_LIMIT`].
+    pub fn restore_recent(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.recent.clear();
+        for path in paths {
+            let key = path::normalize(&path);
+            if !self
+                .recent
+                .iter()
+                .any(|other| path::normalize(other) == key)
+            {
+                self.recent.push(path);
+            }
+        }
+        self.recent.truncate(RECENT_LIMIT);
+    }
+
     /// Documento aberto para o mesmo caminho normalizado, se houver (E.05).
     pub fn find_path(&self, path: &Path) -> Option<DocumentId> {
         let key = path::normalize(path);
