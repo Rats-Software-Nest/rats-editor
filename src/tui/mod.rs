@@ -466,8 +466,9 @@ impl Viewer {
                 return false;
             }
         };
+        // Descendentes antigos saem junto: subpastas apagadas não deixam restos.
         self.entries
-            .retain(|entry| entry.path.parent() != Some(relative.as_path()));
+            .retain(|entry| entry.path == relative || !entry.path.starts_with(&relative));
         self.entries.extend(children);
         if let Some(explorer) = self.interface.explorer_mut() {
             explorer.set_entries(self.entries.iter().cloned());
