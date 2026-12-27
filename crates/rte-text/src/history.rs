@@ -125,6 +125,12 @@ impl History {
         self.group_open = false;
     }
 
+    /// Esquece o ponto salvo: nenhum estado do histórico corresponde mais ao
+    /// arquivo, por exemplo depois de o arquivo mudar fora do editor.
+    pub fn forget_saved(&mut self) {
+        self.saved = None;
+    }
+
     /// Indica se o texto está como no último salvamento.
     pub fn is_saved(&self) -> bool {
         self.saved == Some(self.undo.len())
@@ -217,5 +223,14 @@ mod tests {
         }
         assert_eq!(history.undo.len(), 2);
         assert!(!history.is_saved());
+    }
+
+    #[test]
+    fn forgets_the_saved_state() {
+        let mut history = History::default();
+        history.forget_saved();
+        assert!(!history.is_saved());
+        history.mark_saved();
+        assert!(history.is_saved());
     }
 }

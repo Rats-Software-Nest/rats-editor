@@ -144,6 +144,13 @@ impl<S: TextStorage> TextEditor<S> {
         self.history.mark_saved();
     }
 
+    /// Indica que nenhum estado do histórico corresponde mais ao arquivo, por
+    /// exemplo quando o usuário mantém a versão do editor depois de o arquivo
+    /// mudar fora dele.
+    pub fn forget_saved(&mut self) {
+        self.history.forget_saved();
+    }
+
     // Movimento.
 
     pub fn move_left(&mut self, extend: bool) {

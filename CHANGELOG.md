@@ -20,6 +20,11 @@
   configuração do usuário e do workspace em TOML pelo `rats-config`; sessão e
   recentes no diretório de estado; logs em arquivo pelo `rats-logging`. O ID de
   sessão nos logs passou a ser só hexadecimal.
+- J.10: texto dos documentos com `rats_editor::documents::Texts`. Edições,
+  desfazer e refazer mantêm a revisão do estado em acordo com o histórico do motor;
+  salvar aplica os ajustes de salvamento e preserva BOM e fim de linha; manter a
+  versão do editor depois de uma mudança externa esquece o ponto salvo
+  (`TextEditor::forget_saved`); documentos somente leitura recusam edições.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.
