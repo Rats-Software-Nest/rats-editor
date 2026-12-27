@@ -57,6 +57,18 @@ pub fn strip_line_ending(line: &str) -> &str {
         .unwrap_or(line)
 }
 
+/// Troca controles e marcas de direção por [`HIDDEN`].
+pub fn sanitize(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.chars().any(is_hidden) {
+        text.chars()
+            .map(|c| if is_hidden(c) { HIDDEN } else { c })
+            .collect::<String>()
+            .into()
+    } else {
+        text.into()
+    }
+}
+
 /// Primeira linha visível para que `cursor` caiba em `height` linhas,
 /// partindo de `top`.
 pub fn follow(top: usize, cursor: usize, height: usize) -> usize {

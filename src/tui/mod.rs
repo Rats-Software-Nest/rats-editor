@@ -33,16 +33,19 @@ use rte_core::{
     },
     commands::{CommandRegistry, Invocation, Outcome, ids},
     security::AccessPolicy,
-    ui::{Explorer, Focus, Interface, Level, PanelId},
+    ui::{Explorer, Focus, Interface, Level, NotificationId, PanelId},
 };
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{self, IsTerminal},
     num::NonZeroUsize,
     path::PathBuf,
     time::{Duration, Instant},
 };
+
+/// Tempo que um aviso que não é erro fica na linha de avisos.
+const NOTICE_DURATION: Duration = Duration::from_secs(5);
 
 /// O terminal pode receber a interface: entrada e saída interativas.
 pub fn available() -> bool {
@@ -88,7 +91,10 @@ pub struct Viewer {
     /// Entradas já listadas do explorador e as pastas listadas: cada pasta é
     /// lida quando é expandida pela primeira vez.
     entries: Vec<rte_core::ui::Entry>,
-    listed: HashSet<PathBuf>,
+    /// Largura do corpo no último desenho, para saber se o explorador cabe.
+    pub(crate) body_width: Cell<u16>,
+    /// Notificação na linha de avisos e desde quando.
+    notice_since: Option<(NotificationId, Instant)>,
 }
 
 impl Viewer {
@@ -125,7 +131,8 @@ impl Viewer {
             message: None,
             closing: None,
             entries: Vec::new(),
-            listed: HashSet::new(),
+            body_width: Cell::new(u16::MAX),
+            notice_since: None,
         };
         viewer.list_directory(PathBuf::new());
         viewer.report_startup();
@@ -171,9 +178,13 @@ impl Viewer {
 
     fn handle(&mut self, input: Input) -> Update {
         match input {
-            Input::Key(chord, KeyState::Press | KeyState::Repeat) => {
-                if let Some(action) = keys::classic(chord) {
-                    self.act(action);
+            Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
+                match keys::classic(chord) {
+                    // Comandos só no toque: segurar Ctrl+Q não pode confirmar
+                    // o descarte que o primeiro toque pediu.
+                    Some(Action::Command(_)) if state == KeyState::Repeat => {}
+                    Some(action) => self.act(action),
+                    None => {}
                 }
                 Update::Draw
             }
@@ -195,15 +206,67 @@ impl Viewer {
 
     fn act(&mut self, action: Action) {
         self.message = None;
+        // A confirmação vale só para o atalho seguinte: qualquer outra ação a
+        // cancela, para o aviso nunca sumir com o descarte ainda armado.
+        if !matches!(action, Action::Command(_)) {
+            let had_pending = self.pending.is_some();
+            self.cancel_pending();
+            if had_pending && matches!(action, Action::Escape) {
+                return;
+            }
+        }
+        // Explorador sem espaço na tela não fica com o foco.
+        if !self.explorer_fits()
+            && matches!(
+                self.interface.focus(&self.app.state),
+                Focus::Panel(PanelId::Explorer)
+            )
+        {
+            self.interface.focus_editor();
+        }
         match action {
             Action::Command(invocation) => self.command(invocation),
             Action::Move { motion, extend } => self.motion(motion, extend),
             Action::ToggleExplorerFocus => self.toggle_explorer(),
             Action::Escape => {
-                self.cancel_pending();
+                if let Some(last) = self.interface.notifications().items().last() {
+                    let id = last.id;
+                    self.interface.dismiss(id);
+                }
                 self.interface.focus_editor();
             }
             Action::Enter => self.explorer_enter(),
+        }
+    }
+
+    /// O explorador cabe na largura desenhada por último.
+    fn explorer_fits(&self) -> bool {
+        render::explorer_fits(self.body_width.get())
+    }
+
+    /// Notificações que não são erro somem sozinhas depois de alguns segundos.
+    fn expire_notice(&mut self) -> bool {
+        let Some(last) = self.interface.notifications().items().last() else {
+            self.notice_since = None;
+            return false;
+        };
+        let id = last.id;
+        if last.level == Level::Error {
+            return false;
+        }
+        match self.notice_since {
+            Some((shown, since)) if shown == id => {
+                if since.elapsed() >= NOTICE_DURATION {
+                    self.interface.dismiss(id);
+                    self.notice_since = None;
+                    return true;
+                }
+                false
+            }
+            _ => {
+                self.notice_since = Some((id, Instant::now()));
+                false
+            }
         }
     }
 
@@ -340,6 +403,9 @@ impl Viewer {
         let state = &mut self.app.state;
         match self.interface.focus(state) {
             Focus::Panel(PanelId::Explorer) => self.interface.focus_editor(),
+            _ if !render::explorer_fits(self.body_width.get()) => {
+                self.message = Some("O terminal está estreito demais para o explorador.".into());
+            }
             _ => {
                 let shown = self
                     .interface
@@ -369,8 +435,8 @@ impl Viewer {
         let path = root.join(&selected);
         if path.is_dir() {
             let expanding = !explorer.is_expanded(&selected);
-            if expanding {
-                self.list_directory(selected.clone());
+            if expanding && !self.list_directory(selected.clone()) {
+                return;
             }
             if let Some(explorer) = self.interface.explorer_mut() {
                 explorer.toggle(&selected);
@@ -386,24 +452,27 @@ impl Viewer {
         }
     }
 
-    /// Lê os filhos de uma pasta do explorador, uma vez só.
-    fn list_directory(&mut self, relative: PathBuf) {
+    /// Lê (ou relê) os filhos de uma pasta do explorador. Devolve `false` se
+    /// a pasta não pôde ser lida.
+    fn list_directory(&mut self, relative: PathBuf) -> bool {
         let Some(root) = &self.root else {
-            return;
+            return false;
         };
-        if !self.listed.insert(relative.clone()) {
-            return;
-        }
-        match list_children(root, &relative) {
-            Ok(children) => self.entries.extend(children),
+        let children = match list_children(root, &relative) {
+            Ok(children) => children,
             Err(_) => {
                 self.interface
                     .notify(Level::Warning, "Não foi possível ler uma pasta do projeto.");
+                return false;
             }
-        }
+        };
+        self.entries
+            .retain(|entry| entry.path.parent() != Some(relative.as_path()));
+        self.entries.extend(children);
         if let Some(explorer) = self.interface.explorer_mut() {
             explorer.set_entries(self.entries.iter().cloned());
         }
+        true
     }
 
     /// Carrega documentos em `Loading` e avisa as falhas e as retenções.
@@ -492,7 +561,8 @@ impl CoreApplication for Viewer {
         let update = match event {
             Event::Input(input) => self.handle(input),
             Event::Tick => {
-                if self.check_external(false) {
+                let expired = self.expire_notice();
+                if self.check_external(false) | expired {
                     Update::Draw
                 } else {
                     Update::Idle

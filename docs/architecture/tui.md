@@ -48,13 +48,20 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Ctrl+setas, Ctrl+Home, Ctrl+End | palavras e início ou fim do arquivo |
 | Shift + movimento | estender a seleção |
 | Enter (explorador) | abrir arquivo ou expandir pasta |
-| Esc | cancelar a confirmação ou voltar ao texto |
+| Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
+
+Atalhos de comando só valem no toque: segurar a tecla não repete o comando.
 
 ## Confirmações
 
 Enquanto não existem diálogos desenhados, um comando que precisa de confirmação
 mostra o pedido na linha de avisos. Repetir o mesmo atalho descarta as
-alterações; Esc ou qualquer outro comando cancela.
+alterações; Esc ou qualquer outra tecla cancela.
+
+## Avisos
+
+A linha de avisos mostra a mensagem do último atalho ou a notificação mais
+recente. Avisos que não são erro somem depois de 5 s; erros ficam até Esc.
 
 ## Sessão
 
@@ -66,8 +73,11 @@ tique de 500 ms, o visualizador confere alterações externas (com o intervalo d
 ## Explorador
 
 O explorador desenha as linhas do `Explorer` do `rte-core`. Cada pasta é lida
-quando é expandida pela primeira vez (`platform::workspace::list_children`), para
-abrir projetos grandes sem varrer a árvore inteira.
+quando é expandida (`platform::workspace::list_children`), para abrir projetos
+grandes sem varrer a árvore inteira e mostrar arquivos novos ao expandir de novo.
+Num terminal estreito demais o explorador não aparece nem recebe o foco. Nomes
+de arquivo, títulos de abas e avisos passam pela mesma troca de controles e
+marcas de direção por `·` usada no texto.
 
 ## Testes
 

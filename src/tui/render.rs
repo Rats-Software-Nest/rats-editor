@@ -30,12 +30,19 @@ fn ui(theme: &Theme, role: &str) -> Color {
         .unwrap_or(Color::Reset)
 }
 
-/// Escreve `text` cortado em `width` colunas.
+/// O explorador cabe num corpo com esta largura.
+pub fn explorer_fits(body_width: u16) -> bool {
+    body_width > EXPLORER_WIDTH + 10
+}
+
+/// Escreve `text` cortado em `width` colunas. Controles e marcas de direção
+/// (nomes de arquivo, avisos) aparecem como `·`, como no texto.
 fn put(buffer: &mut Buffer, x: u16, y: u16, text: &str, width: u16, style: Style) -> u16 {
     if width == 0 {
         return x;
     }
-    buffer.set_stringn(x, y, text, usize::from(width), style).0
+    let text = text::sanitize(text);
+    buffer.set_stringn(x, y, &text, usize::from(width), style).0
 }
 
 pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
@@ -64,7 +71,8 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
             .interface
             .visible_panels(state)
             .contains(&PanelId::Explorer)
-        && body.width > EXPLORER_WIDTH + 10;
+        && explorer_fits(body.width);
+    viewer.body_width.set(body.width);
     let [explorer_area, text_area] = Layout::horizontal([
         Constraint::Length(if explorer_visible { EXPLORER_WIDTH } else { 0 }),
         Constraint::Fill(1),
@@ -127,7 +135,7 @@ fn draw_tabs(viewer: &Viewer, tabs: &[Tab], area: Rect, buffer: &mut Buffer) {
     let titles = tabs
         .iter()
         .map(|tab| {
-            let mut title = tab.title.clone();
+            let mut title = text::sanitize(&tab.title).into_owned();
             if tab.modified {
                 title.push_str(" ●");
             }
@@ -291,9 +299,10 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
     let cursor_line = text_buffer.byte_to_line(head);
     let cursor_column = text_buffer.visual_column(head, tab_width);
     let (stored_top, stored_left) = viewer.scroll.get(&id).copied().unwrap_or_default();
-    let top = text::follow(stored_top, cursor_line, usize::from(area.height))
-        .min(total.saturating_sub(1));
-    let left = text::follow(stored_left, cursor_column, usize::from(width));
+    // A rolagem guardada vale como está: movimentos do cursor já a ajustam e a
+    // roda do mouse pode levar o texto para longe do cursor.
+    let top = stored_top.min(total.saturating_sub(1));
+    let left = stored_left;
 
     let selection_style = Style::default().bg(ui(theme, "selection"));
     let current_number = Style::default().fg(ui(theme, "foreground"));

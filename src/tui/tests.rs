@@ -225,3 +225,133 @@ fn hides_bidirectional_controls() {
     let (lines, _) = screen(&viewer, 40, 6);
     assert!(lines[0].contains("\"·x\""), "{}", lines.join("\n"));
 }
+
+fn modified_readme(fixture: &Fixture) -> Viewer {
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    let id = viewer.app.state.active().unwrap();
+    viewer
+        .texts
+        .edit(&mut viewer.app.state, id, |editor| editor.insert("x"))
+        .unwrap();
+    viewer
+}
+
+#[test]
+fn holding_the_shortcut_does_not_confirm_the_discard() {
+    let fixture = Fixture::new();
+    let mut viewer = modified_readme(&fixture);
+    key(&mut viewer, Key::Char('w'), ctrl());
+    viewer.update(Event::Input(Input::Key(
+        Chord {
+            key: Key::Char('w'),
+            modifiers: ctrl(),
+        },
+        KeyState::Repeat,
+    )));
+    assert_eq!(viewer.app.state.documents().len(), 1);
+}
+
+#[test]
+fn any_other_action_cancels_the_pending_discard() {
+    let fixture = Fixture::new();
+    let mut viewer = modified_readme(&fixture);
+    key(&mut viewer, Key::Char('w'), ctrl());
+    key(&mut viewer, Key::Right, Modifiers::default());
+    let (lines, _) = screen(&viewer, 100, 8);
+    assert!(!lines.join("\n").contains("Repita o atalho"));
+    // O próximo Ctrl+W pede confirmação de novo em vez de descartar.
+    key(&mut viewer, Key::Char('w'), ctrl());
+    assert_eq!(viewer.app.state.documents().len(), 1);
+    let (lines, _) = screen(&viewer, 100, 8);
+    assert!(lines.join("\n").contains("Repita o atalho"));
+}
+
+#[test]
+fn the_wheel_scrolls_past_the_cursor() {
+    let fixture = Fixture::new();
+    let long: String = (1..=100).map(|n| format!("linha {n}\n")).collect();
+    let path = fixture.project.path().join("longo.txt");
+    fs::write(&path, long).unwrap();
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    screen(&viewer, 40, 10);
+    for _ in 0..5 {
+        viewer.update(Event::Input(Input::Mouse {
+            action: Mouse::Scroll {
+                vertical: -1,
+                horizontal: 0,
+            },
+            column: 0,
+            row: 0,
+            modifiers: Modifiers::default(),
+        }));
+    }
+    let (lines, _) = screen(&viewer, 40, 10);
+    assert!(lines[0].contains("linha 16"), "{}", lines.join("\n"));
+    // Mover o cursor traz o texto de volta até ele.
+    key(&mut viewer, Key::Down, Modifiers::default());
+    let (lines, _) = screen(&viewer, 40, 10);
+    assert!(lines[0].contains("linha 2"), "{}", lines.join("\n"));
+}
+
+#[test]
+fn escape_dismisses_the_notice() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    viewer.interface.notify(Level::Error, "falhou algo");
+    let (lines, _) = screen(&viewer, 60, 8);
+    assert!(lines.join("\n").contains("falhou algo"));
+    key(&mut viewer, Key::Escape, Modifiers::default());
+    let (lines, _) = screen(&viewer, 60, 8);
+    assert!(!lines.join("\n").contains("falhou algo"));
+}
+
+#[test]
+fn a_narrow_terminal_keeps_focus_on_the_text() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    screen(&viewer, 36, 10);
+    key(&mut viewer, Key::Char('e'), ctrl());
+    assert!(matches!(
+        viewer.interface.focus(&viewer.app.state),
+        Focus::Editor
+    ));
+    let (lines, _) = screen(&viewer, 36, 10);
+    assert!(lines.join("\n").contains("estreito"));
+    // Explorador com o foco e a janela encolhida: as teclas voltam ao texto.
+    screen(&viewer, 80, 10);
+    key(&mut viewer, Key::Char('e'), ctrl());
+    screen(&viewer, 36, 10);
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(viewer.app.state.documents().len(), 1);
+    assert!(matches!(
+        viewer.interface.focus(&viewer.app.state),
+        Focus::Editor
+    ));
+}
+
+#[test]
+fn expanding_a_folder_again_shows_new_files() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    screen(&viewer, 80, 10);
+    key(&mut viewer, Key::Char('e'), ctrl());
+    key(&mut viewer, Key::Down, Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default()); // expande src
+    key(&mut viewer, Key::Enter, Modifiers::default()); // recolhe src
+    fs::write(fixture.project.path().join("src/novo.rs"), "").unwrap();
+    key(&mut viewer, Key::Enter, Modifiers::default()); // expande de novo
+    let (lines, _) = screen(&viewer, 80, 10);
+    assert!(lines.join("\n").contains("novo.rs"), "{}", lines.join("\n"));
+}
+
+#[test]
+fn file_names_hide_direction_marks() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("fatura\u{202E}txt.exe");
+    fs::write(&path, "x").unwrap();
+    let viewer = fixture.viewer(&path, Mode::Development);
+    let (lines, _) = screen(&viewer, 80, 10);
+    let all = lines.join("\n");
+    assert!(all.contains("fatura·txt.exe"), "{all}");
+    assert!(!all.contains('\u{202E}'));
+}
