@@ -197,7 +197,7 @@ fn log_contract_maps_policy_to_rats_logging() {
     let policy = LoggingPolicy::configure(&settings, Default::default()).unwrap();
     let contract = LogContract::new(&policy, SessionId::from_raw(42));
     assert_eq!(contract.application, "rats-editor");
-    assert_eq!(contract.session_id, SessionId::from_raw(42).to_string());
+    assert_eq!(contract.session_id, "000000000000002a");
     assert_eq!(contract.level, LogLevel::Debug);
     assert_eq!(contract.file, Path::new("/var/log/rte/rte.log"));
     assert_eq!(contract.max_bytes, 2 * 1024 * 1024);

@@ -45,6 +45,10 @@ A Frente J acrescenta o motor de texto `rte-text`: edição por grafemas, desfaz
 refazer, busca e substituição, e o fim de linha original preservado ao salvar. Ele
 ainda não está ligado aos documentos do editor.
 
+A Frente I liga o editor ao sistema: lê e salva arquivos de verdade, lê a
+configuração do usuário e do workspace, restaura a sessão e os recentes, e grava
+logs. Detalhes em `docs/architecture/platform.md`.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.

@@ -52,8 +52,8 @@ fmt, clippy com `-D warnings`, testes no stable e no 1.92, Sphinx e Rustdoc.
 4. **`Interface::observe` compara abas inteiras.** É simples e correto, mas o custo
    cresce com o número de documentos. Quando o motor de texto chegar, vale trocar
    por revisões numeradas no estado.
-5. **Persistência ainda ausente.** Snapshot, configuração e recentes existem só em
-   memória até a integração com o `rats-config`.
+5. **Persistência ainda ausente.** Resolvido na Frente I: configuração, sessão e
+   recentes são lidos e gravados em disco (veja `platform.md`).
 
 ## Próximos passos fora do plano independente
 

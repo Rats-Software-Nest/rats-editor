@@ -4,10 +4,17 @@ mod error;
 
 use error::AppError;
 
+use rats_editor::platform::{
+    Directories, FsStore, logging,
+    settings_files::{FileIssue, load_settings},
+    startup::{self, Opened},
+};
 use rte_core::{
-    app::{Application, IDENTITY, SessionId},
-    cli::{self, Action},
-    config::{LoggingPolicy, Settings},
+    app::{IDENTITY, SessionId},
+    cli::{self, Action, LaunchOptions},
+    config::LoggingPolicy,
+    diagnostics::LogContract,
+    error::ErrorCode,
 };
 use std::{
     env,
@@ -33,22 +40,108 @@ fn execute(action: Action, output: &mut impl Write) -> Result<(), AppError> {
     match action {
         Action::Help => writeln!(output, "{}", cli::HELP),
         Action::Version => writeln!(output, "{} {}", IDENTITY.executable, IDENTITY.version),
-        Action::Launch(options) => {
-            // Sem arquivos ainda: a leitura da configuração do usuário e do
-            // workspace chega com a integração do rats-config.
-            let settings = Settings::default();
-            let logging = LoggingPolicy::from_environment_with(&settings.logging)
-                .map_err(AppError::Configuration)?;
-            let mut app =
-                Application::configured(options, settings, logging, SessionId::generate());
-            return app.start().map_err(AppError::Initialization);
-        }
+        Action::Launch(options) => return launch(options),
     }
     .and_then(|()| output.flush())
     .or_else(|error| match error.kind() {
         io::ErrorKind::BrokenPipe => Ok(()),
         _ => Err(AppError::Execution(error)),
     })
+}
+
+/// Lê configuração e sessão, liga os logs, abre os documentos e inicializa o
+/// frontend. Os documentos são lidos antes do frontend porque só dependem do
+/// disco; a sessão só é gravada num encerramento normal.
+fn launch(options: LaunchOptions) -> Result<(), AppError> {
+    let dirs = Directories::detect();
+    let root = startup::workspace_for(&options);
+    let loaded = match &dirs {
+        Some(dirs) => load_settings(dirs, root.as_deref(), &options),
+        None => load_settings(
+            &Directories::under(std::path::Path::new("/nonexistent-rte")),
+            root.as_deref(),
+            &options,
+        ),
+    };
+    let policy = LoggingPolicy::from_environment_with(&loaded.resolution.settings.logging)
+        .map_err(AppError::Configuration)?;
+    let session = SessionId::generate();
+    let logger = match logging::start(&LogContract::new(&policy, session)) {
+        Ok(logger) => Some(logger),
+        Err(error) => {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "rte: aviso: {error}; seguindo sem logs"
+            );
+            None
+        }
+    };
+    report_settings(&loaded);
+
+    let result = (|| -> Result<(), AppError> {
+        let mut app = startup::build(options, &loaded, policy, session, dirs.as_ref())
+            .map_err(AppError::State)?;
+        let access = startup::access_policy(&app, root.as_deref());
+        let opened = startup::load_pending(&mut app.state, &mut FsStore::new(), &access)
+            .map_err(AppError::State)?;
+        for outcome in &opened {
+            match outcome {
+                Opened::Loaded(..) => {
+                    tracing::debug!(event = "document.loaded", "documento carregado")
+                }
+                Opened::Failed(_) => tracing::warn!(
+                    event = "document.load-failed",
+                    "falha ao carregar documento"
+                ),
+                Opened::Held(..) => {
+                    tracing::info!(event = "document.held", "documento aguarda confirmação")
+                }
+            }
+        }
+        app.start().map_err(AppError::Initialization)?;
+        if let Some(dirs) = &dirs
+            && let Err(error) = startup::persist(&app.state, dirs)
+        {
+            tracing::warn!(event = "session.save-failed", kind = ?error.kind(), "falha ao gravar a sessão");
+        }
+        Ok(())
+    })();
+    if let Err(error) = &result {
+        tracing::error!(event = "app.failed", code = error.code(), "{error}");
+    }
+    if let Some(logger) = logger {
+        let _ = logger.shutdown();
+    }
+    result
+}
+
+/// Registra o que foi ignorado na configuração, sem impedir a abertura.
+fn report_settings(loaded: &rats_editor::platform::settings_files::LoadedSettings) {
+    for issue in &loaded.file_issues {
+        match issue {
+            FileIssue::Unreadable { source, path } => tracing::warn!(
+                event = "config.unreadable",
+                source = ?source,
+                path = %path.display(),
+                "arquivo de configuração ignorado"
+            ),
+            FileIssue::UnsupportedValue { source, key } => tracing::warn!(
+                event = "config.unsupported-value",
+                source = ?source,
+                key = key.as_str(),
+                "valor de configuração com tipo não suportado"
+            ),
+        }
+    }
+    for issue in &loaded.resolution.issues {
+        tracing::warn!(
+            event = "config.invalid",
+            source = ?issue.source,
+            key = issue.key.as_str(),
+            code = issue.error.code(),
+            "valor de configuração ignorado"
+        );
+    }
 }
 
 #[cfg(test)]
