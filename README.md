@@ -37,6 +37,10 @@ A Frente H fecha o plano independente com segurança e qualidade: códigos de er
 estáveis, logs sem dados sensíveis, caminhos não UTF-8 preservados, política de
 acesso a arquivos e autorização explícita para processos e rede.
 
+O plano de integração começa com a I.00, que organiza o repositório em três crates:
+`rte-core` (núcleo, só com a biblioteca padrão), `rte-text` (motor de texto) e o
+binário `rte`, que vai receber disco, logs e frontends.
+
 ## Compilar e consultar o CLI
 
 Requer Rust 1.92 ou posterior. Linux é a plataforma prioritária.
@@ -53,6 +57,7 @@ cargo run --locked --jobs 5 -- --version
 - [Modos de interface](docs/architecture/modes.md)
 - [Comandos](docs/architecture/commands.md)
 - [Documentos](docs/architecture/documents.md)
+- [Organização em crates](docs/architecture/workspace.md)
 - [Desenvolvimento e documentação](docs/development/contributing.md)
 - [Referência e diagnóstico](docs/reference/cli.md)
 - [Histórico de alterações](CHANGELOG.md)

@@ -5,7 +5,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 with (ROOT / "Cargo.toml").open("rb") as manifest:
-    release = tomllib.load(manifest)["package"]["version"]
+    # A versão é compartilhada pelos crates em `[workspace.package]`.
+    release = tomllib.load(manifest)["workspace"]["package"]["version"]
 
 project = "rats-editor"
 language = "pt_BR"

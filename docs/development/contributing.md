@@ -10,11 +10,12 @@ remova o worktree. Consulte o `AGENTS.md` na raiz.
 
 ```sh
 cargo fmt --all -- --check
-cargo check --locked --all-targets --all-features --jobs 5
-cargo build --locked --all-targets --all-features --jobs 5
-cargo test --locked --all-targets --all-features --jobs 5
-cargo test --locked --doc --all-features --jobs 5
-cargo clippy --locked --all-targets --all-features --jobs 5 -- -D warnings
+cargo check --locked --workspace --all-targets --all-features --jobs 5
+cargo build --locked --workspace --all-targets --all-features --jobs 5
+cargo test --locked --workspace --all-targets --all-features --jobs 5
+cargo test --locked --workspace --doc --all-features --jobs 5
+cargo clippy --locked --workspace --all-targets --all-features --jobs 5 -- -D warnings
+scripts/check-crates.sh
 git diff --check
 ```
 

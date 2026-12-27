@@ -36,12 +36,14 @@ fmt, clippy com `-D warnings`, testes no stable e no 1.92, Sphinx e Rustdoc.
 
 ## Pontos de atenção
 
-1. **Dependências mútuas entre módulos.** `app` e `config` usam um ao outro
+1. **Dependências mútuas entre módulos** (resolvido na I.00, ver
+   [organização em crates](workspace.md)). `app` e `config` usam um ao outro
    (`IDENTITY` e `normalize` de um lado, `Settings` do outro), e o mesmo acontece
    com `app` e `security`. Dentro de um crate isso compila, mas dificulta separar
    o núcleo em crates no futuro. Sugestão: mover `IDENTITY` e os utilitários de
    caminho para um módulo de base sem dependências.
-2. **`error` centralizado.** O módulo conhece tipos de quase todos os outros. Isso
+2. **`error` centralizado** (resolvido na I.00: cada módulo define os próprios
+   erros). O módulo conhece tipos de quase todos os outros. Isso
    funciona enquanto o crate for único. Ao dividir, cada erro deve morar no
    módulo que o produz.
 3. **Paleta recalcula os resultados.** `results` e `accept` refazem a busca a cada

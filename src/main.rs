@@ -1,10 +1,13 @@
 #![forbid(unsafe_code)]
 
-use rats_editor::{
+mod error;
+
+use error::AppError;
+
+use rte_core::{
     app::{Application, IDENTITY, SessionId},
     cli::{self, Action},
     config::{LoggingPolicy, Settings},
-    error::AppError,
 };
 use std::{
     env,

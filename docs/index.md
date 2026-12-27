@@ -23,9 +23,11 @@ architecture/configuration
 architecture/interface
 architecture/security
 architecture/review
+architecture/workspace
 development/contributing
 changelog
 fundacao-rust
 ```
 
-<a href="rustdoc/rats_editor/index.html">Abrir a referência da biblioteca em Rustdoc</a>
+<a href="rustdoc/rte_core/index.html">Abrir a referência do núcleo (<code>rte_core</code>) em Rustdoc</a> ·
+<a href="rustdoc/rte_text/index.html">motor de texto (<code>rte_text</code>)</a>

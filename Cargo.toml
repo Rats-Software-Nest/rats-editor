@@ -1,14 +1,28 @@
-[package]
-name = "rats-editor"
+[workspace]
+members = [".", "crates/rte-core", "crates/rte-text"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.92"
-description = "Editor nativo de texto e código do ecossistema rats"
 repository = "https://github.com/Rats-Software-Nest/rats-editor"
+publish = false
+
+[package]
+name = "rats-editor"
+description = "Editor nativo de texto e código do ecossistema rats"
 readme = "README.md"
 categories = ["text-editors"]
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "rte"
 path = "src/main.rs"
+
+[dependencies]
+rte-core = { path = "crates/rte-core", version = "0.1.0-alpha.1" }

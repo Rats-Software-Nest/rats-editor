@@ -25,7 +25,7 @@ jobs:
       - name: Validar versão, changelog e commit da main
         id: version
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "A publicação exige uma versão estável X.Y.Z." >&2
             exit 1
@@ -45,7 +45,7 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - run: cargo test --locked --all-targets --all-features
+      - run: cargo test --locked --workspace --all-targets --all-features
       - run: cargo build --locked --release --bin rte
       - name: Empacotar binário e checksum
         run: |
