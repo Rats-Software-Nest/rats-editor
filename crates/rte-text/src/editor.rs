@@ -267,14 +267,24 @@ impl<S: TextStorage> TextEditor<S> {
 
     // Edição.
 
-    /// Insere texto no lugar da seleção, como ao digitar ou colar.
+    /// Insere texto no lugar da seleção, como ao digitar.
     pub fn insert(&mut self, text: &str) {
+        self.insert_as(text, false);
+    }
+
+    /// Cola texto no lugar da seleção, sempre como um passo próprio de
+    /// desfazer, sem se juntar à digitação antes ou depois.
+    pub fn paste(&mut self, text: &str) {
+        self.insert_as(text, true);
+    }
+
+    fn insert_as(&mut self, text: &str, pasted: bool) {
         let text = line_ending::normalize(text);
         if text.is_empty() && self.selection.is_empty() {
             return;
         }
         let range = self.selection.range();
-        let kind = if range.is_empty() && !text.contains('\n') || text == "\n" {
+        let kind = if !pasted && (range.is_empty() && !text.contains('\n') || text == "\n") {
             EditKind::Typing
         } else {
             EditKind::Other

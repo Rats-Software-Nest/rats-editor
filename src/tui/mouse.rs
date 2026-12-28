@@ -34,6 +34,9 @@ pub(crate) struct Hits {
     pub explorer: Option<(Rect, usize)>,
     /// Botões do diálogo aberto.
     pub buttons: Vec<Rect>,
+    /// Caixa da paleta aberta, a linha do primeiro resultado mostrado e o
+    /// índice dele.
+    pub palette: Option<(Rect, u16, usize)>,
 }
 
 /// Colunas `[início, fim)` de uma aba e o documento dela.
@@ -109,7 +112,15 @@ impl Viewer {
             return;
         }
         if self.interface.palette().is_some() {
-            self.interface.close_palette();
+            // Clicar num resultado o escolhe; fora da paleta, ela fecha.
+            match hits.palette {
+                Some((frame, first_row, top)) if inside(frame, column, row) => {
+                    if row >= first_row {
+                        self.pick_palette(top + usize::from(row - first_row));
+                    }
+                }
+                _ => self.interface.close_palette(),
+            }
             return;
         }
         if let Some((tabs_row, tabs)) = &hits.tabs
@@ -182,7 +193,13 @@ impl Viewer {
             (row, 0)
         };
         let mut target = text;
-        if scroll != 0 {
+        let total = self
+            .texts
+            .get(document)
+            .map_or(0, |content| content.editor.buffer().len_lines());
+        // Rola só enquanto há texto além da borda: nunca para depois do fim.
+        let room_below = text.top + usize::from(text.area.height) < total;
+        if scroll < 0 && text.top > 0 || scroll > 0 && room_below {
             self.scroll_by(scroll);
             target.top = self.scroll.get(&document).map_or(text.top, |(top, _)| *top);
         }
@@ -305,7 +322,8 @@ impl Viewer {
     /// documento ativo. Campos de uma linha recebem só a primeira linha.
     pub(super) fn paste(&mut self, text: String) {
         let first_line = || {
-            text.lines()
+            // Terminais mandam a quebra de linha colada como \r, \n ou \r\n.
+            text.split(['\r', '\n'])
                 .next()
                 .unwrap_or_default()
                 .chars()
@@ -332,7 +350,7 @@ impl Viewer {
         };
         let result = self
             .texts
-            .edit(&mut self.app.state, id, |editor| editor.insert(&text));
+            .edit(&mut self.app.state, id, |editor| editor.paste(&text));
         if let Err(error) = result {
             self.message = Some(self.describe(&error));
         }

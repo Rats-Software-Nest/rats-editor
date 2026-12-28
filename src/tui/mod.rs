@@ -399,6 +399,21 @@ impl Viewer {
         }
     }
 
+    /// Escolhe e executa o resultado `index` da paleta (clique, K.10).
+    pub(super) fn pick_palette(&mut self, index: usize) {
+        let results = self.palette_results();
+        let Some(item) = results.get(index) else {
+            return;
+        };
+        let action = item.action.clone();
+        if let Some(palette) = self.interface.palette_mut() {
+            let current = palette.selected().min(results.len() - 1);
+            palette.move_selection(index as isize - current as isize, results.len());
+        }
+        self.swallow_repeat = true;
+        self.accept_palette(action);
+    }
+
     /// Executa o item escolhido na paleta.
     fn accept_palette(&mut self, action: PaletteAction) {
         if let PaletteAction::SwitchKind(kind) = action {

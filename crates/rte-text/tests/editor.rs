@@ -279,3 +279,19 @@ fn selections_snap_to_graphemes() {
     e.set_selection(Selection::new(2, 99));
     assert_eq!(e.selection(), Selection::new(0, 4));
 }
+
+#[test]
+fn pasting_is_its_own_undo_step() {
+    let mut e = editor("");
+    e.insert("a");
+    e.insert("b");
+    e.paste("cd");
+    e.insert("e");
+    assert_eq!(e.text(), "abcde");
+    e.undo();
+    assert_eq!(e.text(), "abcd");
+    e.undo();
+    assert_eq!(e.text(), "ab");
+    e.undo();
+    assert_eq!(e.text(), "");
+}

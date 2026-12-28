@@ -84,11 +84,12 @@ O desenho guarda a geometria clicável do último quadro (`mouse::Hits`):
   caractere largo ou de uma tabulação vai para depois dele; depois do fim da
   linha, o fim dela; na numeração, o começo da linha);
 - arrastar seleciona desde onde o botão foi apertado, rolando uma linha ao
-  passar da borda; Shift+clique estende a seleção;
+  passar da borda (nunca além do fim do texto); Shift+clique estende a
+  seleção;
 - clicar numa aba ativa o documento; numa linha do explorador, seleciona e
   abre o arquivo ou expande a pasta;
 - com um diálogo aberto, só os botões dele respondem;
-- clicar fora da paleta a fecha;
+- clicar num resultado da paleta o escolhe; fora dela, a fecha;
 - a roda rola o texto, como antes.
 
 ## Área de transferência (K.11)
@@ -99,9 +100,11 @@ envia o texto ao terminal pela sequência OSC 52, que muitos terminais repassam
 registro, porque terminais e multiplexadores costumam recusar sequências
 maiores. Ctrl+X copia e apaga; Ctrl+V cola o registro do editor. Colar do
 sistema usa o colar do próprio terminal (em geral Ctrl+Shift+V), que chega como
-`Paste` com o texto inteiro: no documento entra num passo só de desfazer, com
-os fins de linha normalizados; no campo do "Salvar como" e na paleta entra só
-a primeira linha, sem caracteres de controle. Documentos somente leitura
+`Paste` com o texto inteiro: no documento entra como um passo próprio de
+desfazer (`TextEditor::paste`, que nunca se junta à digitação), com os fins de
+linha normalizados; no campo do "Salvar como" e na paleta entra só a primeira
+linha (cortada em `\r` ou `\n`), sem caracteres de controle. Ctrl+V usa o
+mesmo caminho. Documentos somente leitura
 recusam a colagem.
 
 ## Salvar

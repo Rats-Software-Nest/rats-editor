@@ -225,3 +225,70 @@ fn read_only_documents_refuse_pasting() {
     viewer.update(Event::Input(Input::Paste("x".into())));
     assert_eq!(text_of(&viewer), before);
 }
+
+#[test]
+fn clicking_a_palette_result_picks_it() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('p'), ctrl());
+    for ch in "main".chars() {
+        key(&mut viewer, Key::Char(ch), Modifiers::default());
+    }
+    let (lines, _) = screen(&viewer, 80, 16);
+    // Clicar na consulta não fecha a paleta.
+    let (x, y) = find(&lines, "main");
+    click(&mut viewer, x, y);
+    assert!(viewer.interface.palette().is_some());
+    let (x, y) = find(&lines, "main.rs");
+    click(&mut viewer, x, y);
+    assert!(viewer.interface.palette().is_none());
+    assert!(text_of(&viewer).starts_with("fn main()"));
+    // Fora da paleta, o clique só a fecha.
+    key(&mut viewer, Key::Char('p'), ctrl());
+    screen(&viewer, 80, 16);
+    click(&mut viewer, 0, 15);
+    assert!(viewer.interface.palette().is_none());
+}
+
+#[test]
+fn dragging_past_the_bottom_never_scrolls_past_the_end() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    screen(&viewer, 40, 10);
+    mouse(
+        &mut viewer,
+        Mouse::Press(Button::Left),
+        1,
+        0,
+        Modifiers::default(),
+    );
+    for _ in 0..5 {
+        mouse(
+            &mut viewer,
+            Mouse::Drag(Button::Left),
+            5,
+            30,
+            Modifiers::default(),
+        );
+    }
+    let id = viewer.app.state.active().unwrap();
+    assert_eq!(viewer.scroll.get(&id).map_or(0, |(top, _)| *top), 0);
+    assert_eq!(selected(&viewer), "# Projeto\n");
+}
+
+#[test]
+fn pasting_keeps_its_own_undo_step_and_splits_on_carriage_returns() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('a'), Modifiers::default());
+    viewer.update(Event::Input(Input::Paste("bc".into())));
+    key(&mut viewer, Key::Char('z'), ctrl());
+    assert_eq!(text_of(&viewer), "a# Projeto\n");
+    key(&mut viewer, Key::Char('n'), ctrl());
+    key(&mut viewer, Key::Char('s'), ctrl());
+    viewer.update(Event::Input(Input::Paste("notas.txt\routra".into())));
+    assert!(matches!(
+        &viewer.dialog.as_ref().unwrap().kind,
+        dialog::Modal::SaveAs { input, .. } if input == "notas.txt"
+    ));
+}

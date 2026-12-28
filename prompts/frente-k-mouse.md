@@ -8,9 +8,10 @@ Escopo entregue:
 - `src/tui/mouse.rs`: geometria clicável de cada desenho (`Hits`: texto,
   abas, explorador, botões do diálogo);
 - clique no texto, arrastar para selecionar (rolando nas bordas),
-  Shift+clique, clique em abas, explorador e botões de diálogo, clique fora da
-  paleta a fecha;
+  Shift+clique, clique em abas, explorador, botões de diálogo e resultados da
+  paleta; clique fora da paleta a fecha;
 - Ctrl+C, Ctrl+X e Ctrl+V com registro interno e OSC 52 (até 74 000 bytes);
+- `rte-text`: `TextEditor::paste`, colagem como passo próprio de desfazer;
 - `Paste` do terminal (já entregue pelo `rats-terminal` 4f6f6ad, mas
   ignorado até aqui) no documento, no "Salvar como" e na paleta.
 
