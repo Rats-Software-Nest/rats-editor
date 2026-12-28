@@ -21,7 +21,10 @@
 
 use super::Viewer;
 use rats_input::{Chord, Key};
-use rte_core::app::{DocumentId, StateError};
+use rte_core::{
+    app::{DocumentId, StateError},
+    ui::Focus,
+};
 use rte_text::{Direction, Pattern, SearchOptions, Selection};
 use std::{
     cell::RefCell,
@@ -248,7 +251,7 @@ impl Viewer {
     /// A barra recebe teclas e texto: está aberta e o foco está no texto
     /// (com o explorador em foco, as teclas vão para ele).
     pub(super) fn find_active(&self) -> bool {
-        self.find.is_some() && !self.explorer_focused()
+        self.find.is_some() && matches!(self.interface.focus(&self.app.state), Focus::Editor)
     }
 
     /// Fecha a barra e mantém a seleção.

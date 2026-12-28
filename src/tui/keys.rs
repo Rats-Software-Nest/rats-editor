@@ -63,6 +63,8 @@ pub enum Action {
     Replace,
     FindNext,
     FindPrevious,
+    /// Busca no projeto (L.3): mostra o painel Busca.
+    ProjectSearch,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
     /// comandos, `":"` linha).
     Palette(&'static str),
@@ -107,6 +109,8 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Char('p'), true, false) => Some(Action::Palette("")),
         (Key::Function(1), false, false) => Some(Action::Palette(">")),
         (Key::Char('g'), true, false) => Some(Action::Palette(":")),
+        (Key::Char('f' | 'F'), true, false) if shift => Some(Action::ProjectSearch),
+        (Key::Char('f'), false, true) => Some(Action::ProjectSearch),
         (Key::Char('f'), true, false) => Some(Action::Find),
         (Key::Char('h'), true, false) => Some(Action::Replace),
         (Key::Function(3), false, false) if shift => Some(Action::FindPrevious),

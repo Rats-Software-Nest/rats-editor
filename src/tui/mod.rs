@@ -10,6 +10,7 @@ mod find;
 pub mod keys;
 mod mouse;
 mod render;
+mod search;
 pub mod text;
 
 use crate::{
@@ -96,6 +97,8 @@ pub struct Viewer {
     /// Barra de busca no arquivo (L.1) e a última busca, para F3.
     pub(crate) find: Option<find::FindBar>,
     last_search: find::LastSearch,
+    /// Painel de busca no projeto (L.3).
+    pub(crate) project_search: search::ProjectSearch,
     /// A linha de substituição não coube no último desenho.
     pub(crate) find_replace_hidden: Cell<bool>,
     /// Diálogo aberto por cima do texto (K.07).
@@ -170,6 +173,7 @@ impl Viewer {
             clipboard_request: None,
             find: None,
             last_search: Default::default(),
+            project_search: Default::default(),
             find_replace_hidden: Cell::new(false),
             swallow_repeat: false,
             project_files: Vec::new(),
@@ -240,6 +244,9 @@ impl Viewer {
                     }
                 } else if self.interface.palette().is_some() {
                     self.palette_key(chord);
+                } else if self.search_focused() && self.search_key(chord, state == KeyState::Repeat)
+                {
+                    // Tratada pelo painel de busca no projeto.
                 } else if self.find_active() && self.find_key(chord, state == KeyState::Repeat) {
                     // Tratada pela barra de busca.
                 } else if let Some(action) = keys::classic(chord)
@@ -304,7 +311,7 @@ impl Viewer {
             return;
         }
         // Explorador sem espaço na tela não fica com o foco.
-        if !self.explorer_fits() && self.explorer_focused() {
+        if !self.explorer_fits() && self.panel_focused() {
             self.interface.focus_editor();
         }
         match action {
@@ -332,6 +339,7 @@ impl Viewer {
             Action::Cut => self.cut(),
             Action::Paste => self.paste_internal(),
             Action::Find => self.open_find(),
+            Action::ProjectSearch => self.open_project_search(),
             Action::Replace => self.open_replace(),
             Action::FindNext => self.find_step(rte_text::Direction::Forward),
             Action::FindPrevious => self.find_step(rte_text::Direction::Backward),
@@ -438,8 +446,11 @@ impl Viewer {
             return;
         }
         // Explorador sem espaço na tela não fica com o foco (como em `act`).
-        if !self.explorer_fits() && self.explorer_focused() {
+        if !self.explorer_fits() && self.panel_focused() {
             self.interface.focus_editor();
+        }
+        if self.search_focused() {
+            return self.search_text(text);
         }
         if self.find_active() {
             return self.find_text(text);
@@ -550,6 +561,11 @@ impl Viewer {
         self.follow_cursor(id);
     }
 
+    /// Um painel (explorador ou busca) tem o foco.
+    fn panel_focused(&self) -> bool {
+        matches!(self.interface.focus(&self.app.state), Focus::Panel(_))
+    }
+
     fn explorer_focused(&self) -> bool {
         matches!(
             self.interface.focus(&self.app.state),
@@ -559,7 +575,7 @@ impl Viewer {
 
     /// Aplica uma edição ao documento ativo e mantém o cursor visível.
     fn edit(&mut self, edit: Edit) {
-        if self.explorer_focused() {
+        if self.panel_focused() {
             return;
         }
         let Some(id) = self.app.state.active() else {
@@ -1018,12 +1034,14 @@ impl CoreApplication for Viewer {
     }
 
     fn update(&mut self, event: Self::Event) -> Update {
+        // Resultados da busca no projeto que chegaram desde o último evento.
+        let searched = self.project_search.poll();
         let update = match event {
             Event::Input(input) => self.handle(input),
             Event::Tick => {
                 let expired =
                     self.expire_notice() | self.catch_up_highlight() | self.catch_up_find();
-                if self.check_external(false) | expired {
+                if self.check_external(false) | expired | searched {
                     Update::Draw
                 } else {
                     Update::Idle
@@ -1065,3 +1083,5 @@ mod tests_highlight;
 mod tests_mouse;
 #[cfg(test)]
 mod tests_palette;
+#[cfg(test)]
+mod tests_search;
