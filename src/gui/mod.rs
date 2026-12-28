@@ -10,6 +10,10 @@
 //! instaladas; sem ela, a monoespaçada do sistema. A variável `RTE_FONT`
 //! aponta um arquivo `.ttf`/`.otf` e tem precedência. A altura da linha sai de
 //! `appearance.font-size`, `appearance.line-height` e `appearance.ui-scale`.
+//! Caracteres que a fonte principal não tem vêm das fontes de reserva
+//! ([`fallback`]). O título da janela acompanha o documento ativo.
+
+pub mod fallback;
 
 use crate::tui::Viewer;
 use rats_runtime::Runtime;
@@ -115,6 +119,11 @@ pub fn run(mut viewer: Viewer) -> io::Result<()> {
     // A janela desenha qualquer cor.
     viewer.set_color_depth(ColorDepth::TrueColor);
     viewer.set_window(true);
+    let title = WindowTitle::default();
+    let sink = title.clone();
+    viewer.on_title(move |text| sink.set(text));
+    let fallbacks = fallback::load(&family.regular);
+    let fallback_fonts: Vec<&[u8]> = fallbacks.iter().map(Vec::as_slice).collect();
     let capacity = NonZeroUsize::new(16).expect("capacidade positiva");
     let (runtime, _sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
     rats_wgpu::run_with_resources(
@@ -127,7 +136,8 @@ pub fn run(mut viewer: Viewer) -> io::Result<()> {
         },
         WindowResources {
             styles: family.styles(),
-            title: Some(WindowTitle::default()),
+            fallback_fonts: &fallback_fonts,
+            title: Some(title),
             ..WindowResources::default()
         },
     )

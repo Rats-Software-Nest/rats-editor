@@ -64,3 +64,33 @@ fn the_letter_of_an_alt_shortcut_is_not_typed() {
     viewer.update(Event::Input(Input::Text("€".into())));
     assert_eq!(text_of(&viewer), "€# Projeto\n");
 }
+
+#[test]
+fn the_title_follows_the_active_document() {
+    use std::{cell::RefCell, rc::Rc};
+    let fixture = Fixture::new();
+    let mut viewer = window_viewer(&fixture);
+    let titles = Rc::new(RefCell::new(Vec::<String>::new()));
+    let sink = titles.clone();
+    viewer.on_title(move |title| sink.borrow_mut().push(title.to_owned()));
+    let project = fixture
+        .project
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        titles.borrow().last().unwrap(),
+        &format!("README.md — {project} — rte")
+    );
+    viewer.update(Event::Input(Input::Text("x".into())));
+    assert_eq!(
+        titles.borrow().last().unwrap(),
+        &format!("● README.md — {project} — rte")
+    );
+    // Sem mudança, o título não é entregue de novo.
+    let count = titles.borrow().len();
+    viewer.update(Event::Tick);
+    assert_eq!(titles.borrow().len(), count);
+}

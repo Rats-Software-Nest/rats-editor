@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=rats-editor
+GenericName=Editor de texto
+Comment=Editor de texto e código do ecossistema rats
+Exec=rte --gui %F
+Icon=rats-editor
+Terminal=false
+Categories=Utility;TextEditor;Development;
+MimeType=text/plain;text/markdown;text/x-rust;application/toml;application/json;text/x-python;text/x-shellscript;
+Keywords=editor;texto;código;rats;
+StartupNotify=true
+StartupWMClass=rte

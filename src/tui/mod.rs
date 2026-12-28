@@ -77,6 +77,9 @@ pub fn run(viewer: Viewer) -> io::Result<()> {
     rats_terminal::run(runtime)
 }
 
+/// Quem recebe o título da janela (`Viewer::on_title`).
+type TitleSink = Box<dyn Fn(&str)>;
+
 /// Estado do frontend de terminal.
 pub struct Viewer {
     pub app: Application,
@@ -115,6 +118,9 @@ pub struct Viewer {
     window: bool,
     /// Letra da última tecla com Alt na janela, cujo texto é descartado.
     alt_letter: Option<char>,
+    /// Destino do título da janela e o último título entregue.
+    title_sink: Option<TitleSink>,
+    last_title: Option<String>,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -177,6 +183,8 @@ impl Viewer {
             clipboard_request: None,
             window: false,
             alt_letter: None,
+            title_sink: None,
+            last_title: None,
             find: None,
             last_search: Default::default(),
             project_search: Default::default(),
@@ -1042,6 +1050,45 @@ impl Viewer {
         }
     }
 
+    /// Título da janela: documento ativo (com "● " se modificado), pasta do
+    /// projeto e o nome do programa.
+    pub fn title(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(document) = self.app.state.active_document() {
+            let marker = if document.is_modified() { "● " } else { "" };
+            parts.push(format!("{marker}{}", document.display_name()));
+        }
+        if let Some(project) = self
+            .root
+            .as_deref()
+            .and_then(|root| root.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+        {
+            parts.push(project);
+        }
+        parts.push("rte".to_owned());
+        text::sanitize(&parts.join(" — ")).into_owned()
+    }
+
+    /// Recebe o título sempre que ele muda (a janela o mostra; o terminal não
+    /// usa).
+    pub fn on_title(&mut self, sink: impl Fn(&str) + 'static) {
+        self.title_sink = Some(Box::new(sink));
+        self.last_title = None;
+        self.publish_title();
+    }
+
+    fn publish_title(&mut self) {
+        let Some(sink) = &self.title_sink else {
+            return;
+        };
+        let title = self.title();
+        if self.last_title.as_deref() != Some(title.as_str()) {
+            sink(&title);
+            self.last_title = Some(title);
+        }
+    }
+
     fn name(&self, id: DocumentId) -> String {
         self.app
             .state
@@ -1113,6 +1160,7 @@ impl CoreApplication for Viewer {
             return Update::Exit;
         }
         self.interface.observe(&self.app.state);
+        self.publish_title();
         update
     }
 }

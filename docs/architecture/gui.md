@@ -33,6 +33,33 @@ A altura da linha, em pixels lógicos, é `font-size` (pontos a 96 ppp) vezes
 `line-height` e `ui-scale`, entre 8 e 96. Com os padrões (13 pt, 140 %,
 100 %) dá 24.
 
+## Fontes de reserva
+
+Caracteres que a fonte principal não tem (ideogramas, símbolos, emoji em
+contorno) vêm de fontes de reserva, na ordem de `fc-match --sort monospace`.
+Só entram as que a janela desenha: a primeira fonte de cada arquivo, em
+TrueType ou CFF, sem cores em bitmap e em estilo normal; no máximo 12 fontes
+e 64 MiB somados, porque ficam na memória. Sem o fontconfig, não há reservas.
+Emoji coloridos em bitmap (Noto Color Emoji) não aparecem: é um limite do
+`ratatui-wgpu` 0.6.
+
+## Título
+
+O título acompanha o documento ativo: `● notas.md — projeto — rte`, com a
+bolinha quando há alterações não salvas e o nome da pasta do projeto quando
+há workspace. O `Viewer` entrega o título por `on_title` só quando ele muda;
+o terminal não usa.
+
+## Atalho e ícone
+
+`data/rats-editor.desktop` e `data/icons/hicolor/scalable/apps/rats-editor.svg`
+(folha de texto com cursor, nas cores do tema original).
+`scripts/install-desktop.sh` instala os dois em `$XDG_DATA_HOME` (padrão
+`~/.local/share`); o `rte` precisa estar no `PATH`. No X11 a janela é
+associada ao atalho por `StartupWMClass=rte`. No Wayland a associação usa o
+`app_id`, que o `rats-wgpu` ainda não deixa definir: até lá, o compositor pode
+mostrar um ícone genérico na barra de tarefas.
+
 ## Escolha do frontend
 
 `--gui` (ou `frontend.presentation = "gui"` na configuração) escolhe a
@@ -43,10 +70,10 @@ TUI faz fora de um terminal.
 ## Teste
 
 `scripts/open-window.sh target/debug/rte` abre a janela numa tela virtual
-(Xvfb com a GPU emulada pela CPU), digita com o Caps Lock, salva, sai e
-confere o arquivo. O CI roda esse script.
+(Xvfb com a GPU emulada pela CPU), confere o título, digita com o Caps Lock,
+salva, sai e confere o arquivo. O CI roda esse script.
 
 ## Próximas partes
 
-Título da janela com o documento ativo, fontes de reserva para caracteres
-que a principal não tem, e o arquivo `.desktop` com o ícone.
+Ajustes do uso real (parte 3), depois de testar na máquina do Beck com GPU e
+Wayland; e o `app_id` no `rats-wgpu`.
