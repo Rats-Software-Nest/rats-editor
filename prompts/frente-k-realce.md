@@ -8,7 +8,8 @@ Escopo entregue:
 - `rats_editor::highlight::Highlighter`: gramáticas padrão do `syntect` 5.3
   (as mesmas do `rats-widgets`), papéis do `[syntax]` do tema por trecho,
   linguagem pela extensão, nome ou primeira linha;
-- estado guardado a cada 128 linhas, conferido por hash depois de edições;
+- estado guardado a cada 128 linhas e na tela, invalidado a partir do
+  primeiro byte alterado (`Buffer::first_change_since`);
 - prazo de 15 ms por desenho e 150 ms por tique, com `pending`/`catch_up`;
 - limites de 8 MiB por arquivo e 16 KiB por linha;
 - linguagem na barra de status.
