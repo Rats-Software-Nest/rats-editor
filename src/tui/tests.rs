@@ -216,10 +216,15 @@ fn closing_asks_again_when_there_are_unsaved_changes() {
         .unwrap();
     key(&mut viewer, Key::Char('w'), ctrl());
     assert_eq!(viewer.app.state.documents().len(), 1);
-    let (lines, _) = screen(&viewer, 100, 8);
-    assert!(lines.join("\n").contains("Repita o atalho"));
+    let (lines, _) = screen(&viewer, 100, 10);
+    assert!(
+        lines.join("\n").contains("Fechar sem salvar"),
+        "{}",
+        lines.join("\n")
+    );
     key(&mut viewer, Key::Escape, Modifiers::default());
     assert_eq!(viewer.app.state.documents().len(), 1);
+    assert!(viewer.dialog.is_none());
     key(&mut viewer, Key::Char('w'), ctrl());
     key(&mut viewer, Key::Char('w'), ctrl());
     assert!(viewer.app.state.documents().is_empty());
@@ -263,18 +268,38 @@ fn holding_the_shortcut_does_not_confirm_the_discard() {
 }
 
 #[test]
-fn any_other_action_cancels_the_pending_discard() {
+fn enter_on_the_default_button_cancels_the_discard() {
     let fixture = Fixture::new();
     let mut viewer = modified_readme(&fixture);
     key(&mut viewer, Key::Char('w'), ctrl());
-    key(&mut viewer, Key::Right, Modifiers::default());
-    let (lines, _) = screen(&viewer, 100, 8);
-    assert!(!lines.join("\n").contains("Repita o atalho"));
+    // Outras teclas ficam no diálogo e não mexem no texto.
+    key(&mut viewer, Key::Char('z'), Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(viewer.app.state.documents().len(), 1);
+    assert!(viewer.dialog.is_none());
+    assert!(viewer.app.state.pending_confirmation().is_none());
     // O próximo Ctrl+W pede confirmação de novo em vez de descartar.
     key(&mut viewer, Key::Char('w'), ctrl());
     assert_eq!(viewer.app.state.documents().len(), 1);
-    let (lines, _) = screen(&viewer, 100, 8);
-    assert!(lines.join("\n").contains("Repita o atalho"));
+    // Tab e setas escolhem o botão; Enter aciona o escolhido.
+    key(&mut viewer, Key::Tab, Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert!(viewer.app.state.documents().is_empty());
+}
+
+#[test]
+fn the_dialog_is_drawn_over_the_text() {
+    let fixture = Fixture::new();
+    let mut viewer = modified_readme(&fixture);
+    key(&mut viewer, Key::Char('w'), ctrl());
+    let (lines, _) = screen(&viewer, 80, 12);
+    let all = lines.join("\n");
+    assert!(all.contains("╭─ Fechar documento"), "{all}");
+    assert!(all.contains("[ Fechar sem salvar ]  [ Cancelar ]"), "{all}");
+    assert!(all.contains("README.md"), "{all}");
+    // Terminais minúsculos não quebram o desenho.
+    screen(&viewer, 6, 2);
+    screen(&viewer, 20, 4);
 }
 
 #[test]

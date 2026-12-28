@@ -40,6 +40,10 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente K (parte 5): diálogos no terminal. Confirmações destrutivas, "Salvar
+  como", substituição de arquivo e conflito ao salvar viram caixas no meio da
+  tela, com botões escolhidos por Tab e setas, "Cancelar" como padrão nos
+  descartes e Esc para cancelar.
 - Frente K (parte 4): realce de sintaxe com as gramáticas padrão do
   `syntect` e as cores do `[syntax]` do `rats-theme`, em
   `rats_editor::highlight`. Estado guardado a cada 128 linhas e na tela,

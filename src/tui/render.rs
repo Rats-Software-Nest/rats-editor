@@ -1,6 +1,6 @@
 //! Desenho do visualizador (K.03, K.04, K.07 a K.09).
 
-use super::{HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer, keys::HINT, text};
+use super::{HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer, dialog::DialogView, keys::HINT, text};
 use crate::highlight::Highlighter;
 use ratatui::{
     Frame,
@@ -20,7 +20,7 @@ use rte_core::{
     ui::{Alignment, EntryKind, Focus, Level, PanelId},
 };
 use std::path::Path;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Largura do explorador em colunas.
 pub const EXPLORER_WIDTH: u16 = 30;
@@ -109,18 +109,17 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
         draw_status(viewer, status_area, buffer);
     }
     let palette_cursor = draw_palette(viewer, area, buffer);
+    let dialog = viewer.dialog_view();
+    let dialog_cursor = dialog
+        .as_ref()
+        .and_then(|dialog| draw_dialog(theme, dialog, area, buffer));
     viewer.depth.adapt_buffer(buffer);
-    // Com a pergunta aberta, o cursor fica no fim do que foi digitado.
-    let cursor = match &viewer.prompt {
-        _ if palette_cursor.is_some() => palette_cursor,
-        Some(prompt) => {
-            let typed = text::sanitize(&format!("{}{}", prompt.label, prompt.input)).width() as u16;
-            Some((
-                (notice_area.x + 1 + typed).min(notice_area.right().saturating_sub(1)),
-                notice_area.y,
-            ))
-        }
-        None => cursor,
+    // Com um diálogo aberto, o cursor fica no campo dele (ou some); com a
+    // paleta, na consulta.
+    let cursor = if dialog.is_some() {
+        dialog_cursor
+    } else {
+        palette_cursor.or(cursor)
     };
     if let Some(position) = cursor {
         frame.set_cursor_position(position);
@@ -130,24 +129,8 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
 /// Aviso mais importante: confirmação pendente, mensagem do último atalho ou a
 /// notificação mais recente.
 fn notice(viewer: &Viewer) -> Option<(String, Level)> {
-    if let Some(prompt) = &viewer.prompt {
-        // O aviso da pergunta (arquivo existente, caminho recusado) vem depois
-        // do texto digitado, para o cursor continuar no fim dele.
-        return Some(match &viewer.message {
-            Some(message) => (
-                format!("{}{}   {message}", prompt.label, prompt.input),
-                Level::Warning,
-            ),
-            None => (format!("{}{}", prompt.label, prompt.input), Level::Info),
-        });
-    }
     if let Some(message) = &viewer.message {
-        let level = if viewer.pending.is_some() {
-            Level::Warning
-        } else {
-            Level::Info
-        };
-        return Some((message.clone(), level));
+        return Some((message.clone(), Level::Info));
     }
     viewer
         .interface
@@ -581,4 +564,153 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
         }
     }
     Some((typed.min(x + width - 1), y))
+}
+
+/// Quebra `text` em linhas de no máximo `width` colunas, por palavras.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let needed = if line.is_empty() {
+            word.width()
+        } else {
+            line.width() + 1 + word.width()
+        };
+        if needed > width && !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Desenha o diálogo no meio da tela e devolve a posição do cursor no campo
+/// de texto, quando há um.
+fn draw_dialog(
+    theme: &Theme,
+    dialog: &DialogView,
+    area: Rect,
+    buffer: &mut Buffer,
+) -> Option<(u16, u16)> {
+    let width = area.width.min(64);
+    if width < 8 || area.height < 3 {
+        return None;
+    }
+    let inner = width.saturating_sub(4);
+    let message = wrap(&text::sanitize(&dialog.message), usize::from(inner));
+    let error = dialog
+        .error
+        .as_deref()
+        .map(|error| wrap(&text::sanitize(error), usize::from(inner)))
+        .unwrap_or_default();
+    // Bordas (o título fica na de cima), mensagem, campo, erro, linha em
+    // branco e botões.
+    let wanted = 2 + message.len() + usize::from(dialog.input.is_some()) + error.len() + 1 + 1;
+    let height = (wanted as u16).min(area.height);
+    let x = area.x + (area.width - width) / 2;
+    let y = area.y + (area.height - height) / 2;
+    let frame = Rect::new(x, y, width, height);
+    let surface = Style::default()
+        .fg(ui(theme, "foreground"))
+        .bg(ui(theme, "overlay"));
+    let muted = surface.fg(ui(theme, "muted"));
+    buffer.set_style(frame, surface);
+    // Bordas.
+    let horizontal = "─".repeat(usize::from(width.saturating_sub(2)));
+    put(buffer, x, y, &format!("╭{horizontal}╮"), width, muted);
+    let bottom = y + height - 1;
+    put(buffer, x, bottom, &format!("╰{horizontal}╯"), width, muted);
+    for row in y + 1..bottom {
+        put(buffer, x, row, "│", 1, muted);
+        put(buffer, x + width - 1, row, "│", 1, muted);
+    }
+    let title = format!(" {} ", text::sanitize(&dialog.title));
+    put(
+        buffer,
+        x + 2,
+        y,
+        &title,
+        width.saturating_sub(4),
+        surface.add_modifier(Modifier::BOLD),
+    );
+
+    let mut row = y + 1;
+    let fits = |row: u16| row < bottom;
+    for line in &message {
+        if !fits(row) {
+            break;
+        }
+        put(buffer, x + 2, row, line, inner, surface);
+        row += 1;
+    }
+    let mut cursor = None;
+    if let Some(input) = &dialog.input
+        && fits(row)
+    {
+        let field = surface.bg(ui(theme, "surface"));
+        buffer.set_style(Rect::new(x + 2, row, inner, 1), field);
+        // Campo longo mostra o fim do que foi digitado.
+        let shown = text::sanitize(input);
+        let room = usize::from(inner.saturating_sub(1));
+        let skip = shown.width().saturating_sub(room);
+        let tail: String = {
+            let mut taken = 0;
+            shown
+                .chars()
+                .skip_while(|ch| {
+                    let skip_it = taken < skip;
+                    taken += ch.width().unwrap_or(0);
+                    skip_it
+                })
+                .collect()
+        };
+        let end = put(buffer, x + 2, row, &tail, inner, field);
+        cursor = Some((end.min(x + 2 + inner - 1), row));
+        row += 1;
+    }
+    for line in &error {
+        if !fits(row) {
+            break;
+        }
+        put(
+            buffer,
+            x + 2,
+            row,
+            line,
+            inner,
+            surface.fg(ui(theme, "error")),
+        );
+        row += 1;
+    }
+    // Botões alinhados à direita, na última linha antes da borda.
+    let buttons_row = bottom.saturating_sub(1).max(y + 1);
+    if buttons_row < bottom {
+        let labels: Vec<String> = dialog
+            .buttons
+            .iter()
+            .map(|label| format!("[ {label} ]"))
+            .collect();
+        let total: usize = labels.iter().map(|label| label.width() + 2).sum::<usize>() - 2;
+        let mut bx = (x + 2).max((x + width - 2).saturating_sub(total as u16));
+        for (index, label) in labels.iter().enumerate() {
+            let mut style = surface;
+            if dialog.destructive == Some(index) {
+                style = style.fg(ui(theme, "warning"));
+            }
+            if index == dialog.selected {
+                style = style
+                    .bg(ui(theme, "selection"))
+                    .add_modifier(Modifier::BOLD);
+            }
+            let room = (x + width - 1).saturating_sub(bx);
+            bx = put(buffer, bx, buttons_row, label, room, style) + 2;
+        }
+    }
+    cursor
 }

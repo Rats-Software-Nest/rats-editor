@@ -77,22 +77,35 @@ digita minúsculas, e colar com o terminal em modo de colagem não insere nada.
 
 ## Salvar
 
-Ctrl+S grava pelo contrato da Frente I. Um documento sem nome abre a pergunta
-"Salvar como" na linha de avisos: caminhos relativos partem da raiz do
-workspace (ou da pasta atual), Enter grava e Esc cancela. O destino passa pela
-política de acesso (`check_save`): links para fora do projeto são recusados
-como na abertura. Um arquivo existente só é substituído com um segundo Enter.
-Segurar Enter ou Esc ao fechar a pergunta não chega ao documento. Se o arquivo mudou
-fora do editor, nada é gravado e o aviso oferece Ctrl+R (recarregar) ou Ctrl+K
-(manter a sua versão; o próximo Ctrl+S grava por cima). Documentos somente
+Ctrl+S grava pelo contrato da Frente I. Um documento sem nome abre o diálogo
+"Salvar como": caminhos relativos partem da raiz do workspace (ou da pasta
+atual), Enter grava e Esc cancela. O destino passa pela política de acesso
+(`check_save`): links para fora do projeto são recusados como na abertura, e
+o motivo aparece dentro do diálogo. Um arquivo existente abre o diálogo
+"Substituir arquivo", com "Cancelar" escolhido; cancelar volta ao caminho
+digitado. Segurar Enter ou Esc ao fechar um diálogo não chega ao documento.
+Se o arquivo mudou fora do editor, nada é gravado e o diálogo oferece
+"Recarregar" (pede confirmação se houver alterações), "Manter a minha versão"
+(o próximo Ctrl+S grava por cima) ou "Cancelar". Ctrl+R e Ctrl+K continuam
+fazendo o mesmo fora do diálogo. Documentos somente
 leitura recusam edições com um aviso, mas o cursor e a seleção continuam
 funcionando.
 
-## Confirmações
+## Diálogos (K.07)
 
-Enquanto não existem diálogos desenhados, um comando que precisa de confirmação
-mostra o pedido na linha de avisos. Repetir o mesmo atalho (Ctrl+Q, Ctrl+W ou
-Ctrl+R) descarta as alterações; Esc ou qualquer outra tecla cancela.
+Confirmações destrutivas (fechar, fechar os outros, fechar todos, recarregar e
+sair com alterações), "Salvar como", substituição de arquivo e conflito ao
+salvar aparecem numa caixa com borda no meio da tela (`src/tui/dialog.rs`). O
+texto das confirmações vem do `Dialog::confirmation` do `rte-core`, que cita
+os documentos afetados.
+
+Com um diálogo aberto, as teclas vão só para ele: Tab, Shift+Tab e ←/→
+escolhem o botão, Enter aciona o escolhido e Esc cancela. Nas confirmações e
+na substituição, o botão escolhido de início é sempre o que cancela, e o
+botão que descarta aparece com a cor de aviso. Um novo toque no atalho que
+pediu a confirmação (Ctrl+Q, Ctrl+W ou Ctrl+R) também descarta. Tecla
+segurada nunca aciona botão nem confirma descarte. O diálogo encolhe em
+terminais pequenos e some se a confirmação deixar de existir no estado.
 
 ## Avisos
 

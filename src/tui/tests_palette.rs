@@ -151,11 +151,12 @@ fn quitting_from_the_palette_can_be_confirmed_there() {
     let fixture = Fixture::new();
     let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
     key(&mut viewer, Key::Char('x'), Modifiers::default());
-    for _ in 0..2 {
-        key(&mut viewer, Key::Function(1), Modifiers::default());
-        type_query(&mut viewer, "app.quit");
-        key(&mut viewer, Key::Enter, Modifiers::default());
-    }
+    key(&mut viewer, Key::Function(1), Modifiers::default());
+    type_query(&mut viewer, "app.quit");
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    // A confirmação abre no diálogo; "Sair sem salvar" é o primeiro botão.
+    key(&mut viewer, Key::Left, Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default());
     assert_eq!(
         viewer.app.state.lifecycle(),
         rte_core::app::Lifecycle::Closed

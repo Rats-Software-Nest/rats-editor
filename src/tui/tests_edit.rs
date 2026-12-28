@@ -82,22 +82,22 @@ fn untitled_documents_ask_where_to_save() {
     key(&mut viewer, Key::Char('n'), ctrl());
     type_text(&mut viewer, "nota");
     key(&mut viewer, Key::Char('s'), ctrl());
-    let (lines, cursor) = screen(&viewer, 60, 8);
-    assert!(lines.join("\n").contains("Salvar como:"));
+    let (lines, cursor) = screen(&viewer, 60, 10);
+    assert!(lines.join("\n").contains("Salvar como"));
     type_text(&mut viewer, "Notas.txt");
-    let (_, after) = screen(&viewer, 60, 8);
+    let (_, after) = screen(&viewer, 60, 10);
     assert_eq!(after.unwrap().0, cursor.unwrap().0 + 9);
     key(&mut viewer, Key::Enter, Modifiers::default());
     assert_eq!(
         fs::read_to_string(fixture.project.path().join("Notas.txt")).unwrap(),
         "nota\n"
     );
-    assert!(viewer.prompt.is_none());
+    assert!(viewer.dialog.is_none());
     // Esc fecha a pergunta sem salvar.
     key(&mut viewer, Key::Char('n'), ctrl());
     key(&mut viewer, Key::Char('s'), ctrl());
     key(&mut viewer, Key::Escape, Modifiers::default());
-    assert!(viewer.prompt.is_none());
+    assert!(viewer.dialog.is_none());
     assert_eq!(viewer.app.state.documents().len(), 3);
 }
 
@@ -128,11 +128,16 @@ fn a_conflicting_save_offers_keep_or_reload() {
     type_text(&mut viewer, "x");
     fs::write(&path, "# Mudado lá fora, com outro tamanho\n").unwrap();
     key(&mut viewer, Key::Char('s'), ctrl());
-    let (lines, _) = screen(&viewer, 120, 8);
-    assert!(lines.join("\n").contains("Ctrl+R"), "{}", lines.join("\n"));
+    let (lines, _) = screen(&viewer, 120, 12);
+    assert!(
+        lines.join("\n").contains("[ Manter a minha versão ]"),
+        "{}",
+        lines.join("\n")
+    );
     assert!(fs::read_to_string(&path).unwrap().starts_with("# Mudado"));
-    // Manter a versão do editor e gravar por cima.
-    key(&mut viewer, Key::Char('k'), ctrl());
+    // Manter a versão do editor (o botão antes de "Cancelar") e gravar por cima.
+    key(&mut viewer, Key::Left, Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default());
     key(&mut viewer, Key::Char('s'), ctrl());
     assert_eq!(fs::read_to_string(&path).unwrap(), "x# Projeto\n");
 }
@@ -147,9 +152,9 @@ fn reloading_with_changes_asks_first() {
     viewer.update(Event::Input(Input::Focus(true)));
     key(&mut viewer, Key::Char('r'), ctrl());
     assert_eq!(text_of(&viewer), "x# Projeto\n");
-    let (lines, _) = screen(&viewer, 120, 8);
+    let (lines, _) = screen(&viewer, 120, 12);
     assert!(
-        lines.join("\n").contains("Ctrl+R de novo"),
+        lines.join("\n").contains("Descartar e recarregar"),
         "{}",
         lines.join("\n")
     );
@@ -168,13 +173,21 @@ fn save_as_asks_before_replacing_a_file() {
     key(&mut viewer, Key::Char('s'), ctrl());
     type_text(&mut viewer, "README.md\n");
     assert_eq!(fs::read_to_string(&readme).unwrap(), "# Projeto\n");
-    let (lines, _) = screen(&viewer, 120, 8);
+    let (lines, _) = screen(&viewer, 120, 12);
     assert!(
         lines.join("\n").contains("já existe"),
         "{}",
         lines.join("\n")
     );
-    // Segurar o Enter não confirma; um novo toque, sim.
+    // "Cancelar" volta ao caminho digitado, sem gravar.
+    key(&mut viewer, Key::Escape, Modifiers::default());
+    assert!(matches!(
+        &viewer.dialog.as_ref().unwrap().kind,
+        super::dialog::Modal::SaveAs { input, .. } if input == "README.md"
+    ));
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    // Segurar o Enter não confirma; escolher "Substituir" e tocar, sim.
+    key(&mut viewer, Key::Left, Modifiers::default());
     viewer.update(Event::Input(Input::Key(
         rats_input::Chord {
             key: Key::Enter,
@@ -199,9 +212,9 @@ fn save_as_refuses_links_out_of_the_project() {
     key(&mut viewer, Key::Char('s'), ctrl());
     type_text(&mut viewer, "fora/novo.txt\n");
     assert!(!outside.path().join("novo.txt").exists());
-    let (lines, _) = screen(&viewer, 140, 8);
+    let (lines, _) = screen(&viewer, 140, 12);
     assert!(
-        lines.join("\n").contains("não pode ser gravado"),
+        lines.join("\n").contains("não pode ser"),
         "{}",
         lines.join("\n")
     );
@@ -240,8 +253,8 @@ fn holding_ctrl_q_keeps_the_confirmation() {
         },
         KeyState::Repeat,
     )));
-    let (lines, _) = screen(&viewer, 120, 8);
-    assert!(lines.join("\n").contains("Repita o atalho"));
+    let (lines, _) = screen(&viewer, 120, 12);
+    assert!(lines.join("\n").contains("Sair sem salvar"));
     key(&mut viewer, Key::Char('q'), ctrl());
     assert_eq!(
         viewer.app.state.lifecycle(),
@@ -258,4 +271,35 @@ fn a_new_document_takes_the_focus_from_the_explorer() {
     key(&mut viewer, Key::Char('n'), ctrl());
     type_text(&mut viewer, "abc");
     assert_eq!(text_of(&viewer), "abc");
+}
+
+#[test]
+fn reloading_from_the_conflict_dialog_asks_before_discarding() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    type_text(&mut viewer, "x");
+    fs::write(&path, "# Mudado lá fora, com outro tamanho\n").unwrap();
+    key(&mut viewer, Key::Char('s'), ctrl());
+    // "Cancelar" vem escolhido; Tab dá a volta até "Recarregar".
+    key(&mut viewer, Key::Tab, Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(text_of(&viewer), "x# Projeto\n");
+    let (lines, _) = screen(&viewer, 100, 12);
+    assert!(
+        lines.join("\n").contains("Descartar e recarregar"),
+        "{}",
+        lines.join("\n")
+    );
+    key(
+        &mut viewer,
+        Key::Tab,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(text_of(&viewer), "# Mudado lá fora, com outro tamanho\n");
+    assert!(viewer.dialog.is_none());
 }
