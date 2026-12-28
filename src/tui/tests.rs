@@ -110,6 +110,27 @@ pub(super) fn key(viewer: &mut Viewer, key: Key, modifiers: Modifiers) -> Update
     )))
 }
 
+/// Digita `text` como o host do `rats-terminal`: para cada caractere, a tecla
+/// (letra ASCII em minúsculas, com o Shift à parte) e depois o texto.
+pub(super) fn typed(viewer: &mut Viewer, text: &str) {
+    for ch in text.chars() {
+        if ch == '\n' {
+            key(viewer, Key::Enter, Modifiers::default());
+            continue;
+        }
+        let shift = ch.is_ascii_uppercase();
+        key(
+            viewer,
+            Key::Char(ch.to_ascii_lowercase()),
+            Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+        );
+        viewer.update(Event::Input(Input::Text(ch.to_string())));
+    }
+}
+
 pub(super) fn ctrl() -> Modifiers {
     Modifiers {
         control: true,
@@ -273,7 +294,7 @@ fn enter_on_the_default_button_cancels_the_discard() {
     let mut viewer = modified_readme(&fixture);
     key(&mut viewer, Key::Char('w'), ctrl());
     // Outras teclas ficam no diálogo e não mexem no texto.
-    key(&mut viewer, Key::Char('z'), Modifiers::default());
+    typed(&mut viewer, "z");
     key(&mut viewer, Key::Enter, Modifiers::default());
     assert_eq!(viewer.app.state.documents().len(), 1);
     assert!(viewer.dialog.is_none());

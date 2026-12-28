@@ -6,23 +6,9 @@ use rats_input::{Key, Modifiers};
 use rte_core::modes::Mode;
 use std::fs;
 
-fn shift() -> Modifiers {
-    Modifiers {
-        shift: true,
-        ..Modifiers::default()
-    }
-}
-
-/// Digita `text` como o `rats-terminal` entrega: letras ASCII em minúsculas,
-/// com o Shift indicado à parte.
+/// Digita `text` como o `rats-terminal` entrega: a tecla e depois o texto.
 fn type_text(viewer: &mut Viewer, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '\n' => key(viewer, Key::Enter, Modifiers::default()),
-            c if c.is_ascii_uppercase() => key(viewer, Key::Char(c.to_ascii_lowercase()), shift()),
-            c => key(viewer, Key::Char(c), Modifiers::default()),
-        };
-    }
+    super::tests::typed(viewer, text);
 }
 
 fn text_of(viewer: &Viewer) -> String {
@@ -320,7 +306,9 @@ fn holding_backspace_clears_the_save_as_path() {
             KeyState::Repeat,
         ))
     };
+    // Letra segurada: a repetição da tecla e o texto, como o host entrega.
     viewer.update(repeat(Key::Char('d')));
+    viewer.update(Event::Input(Input::Text("d".into())));
     key(&mut viewer, Key::Backspace, Modifiers::default());
     viewer.update(repeat(Key::Backspace));
     viewer.update(repeat(Key::Backspace));
@@ -357,4 +345,43 @@ fn replacing_checks_the_target_again() {
         &viewer.dialog.as_ref().unwrap().kind,
         super::dialog::Modal::SaveAs { error: Some(_), .. }
     ));
+}
+
+#[test]
+fn text_events_keep_case_and_are_not_doubled() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    // Caps Lock: a tecla chega em minúscula, sem Shift; o texto, em maiúscula.
+    key(&mut viewer, Key::Char('a'), Modifiers::default());
+    viewer.update(Event::Input(Input::Text("A".into())));
+    // Acento composto e IME confirmam texto sem tecla correspondente.
+    viewer.update(Event::Input(Input::Text("é漢".into())));
+    assert_eq!(text_of(&viewer), "Aé漢# Projeto\n");
+    // Com o explorador em foco, texto não vai para o documento.
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    screen(&viewer, 100, 10);
+    key(&mut viewer, Key::Char('e'), ctrl());
+    viewer.update(Event::Input(Input::Text("x".into())));
+    assert_eq!(text_of(&viewer), "# Projeto\n");
+}
+
+#[test]
+fn copying_asks_the_host_for_the_clipboard() {
+    use rats_runtime::View;
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('a'), ctrl());
+    key(&mut viewer, Key::Char('c'), ctrl());
+    assert_eq!(
+        viewer.take_clipboard_request(),
+        Some(rats_runtime::Clipboard::Write("# Projeto\n".into()))
+    );
+    assert_eq!(viewer.take_clipboard_request(), None);
+    viewer.update(Event::Input(Input::ClipboardError("negado".into())));
+    let (lines, _) = screen(&viewer, 120, 8);
+    assert!(
+        lines.join("\n").contains("recusou a cópia"),
+        "{}",
+        lines.join("\n")
+    );
 }

@@ -4,9 +4,10 @@
 //! abas, as linhas do explorador e os botões do diálogo. O clique usa essa
 //! geometria do último desenho, que é o que o usuário está vendo.
 //!
-//! Copiar guarda o texto num registro interno, que Ctrl+V cola, e o envia ao
-//! terminal pela sequência OSC 52, que muitos terminais repassam à área de
-//! transferência do sistema. Colar do terminal (Ctrl+Shift+V ou o botão do
+//! Copiar guarda o texto num registro interno, que Ctrl+V cola, e pede ao host
+//! (`View::take_clipboard_request`) que o envie ao sistema: o `rats-terminal`
+//! usa a sequência OSC 52, que muitos terminais repassam à área de
+//! transferência. Colar do terminal (Ctrl+Shift+V ou o botão do
 //! meio, conforme o terminal) chega como `Paste` com o texto inteiro.
 
 use super::{Viewer, dialog::Modal};
@@ -17,7 +18,6 @@ use rte_core::{
     ui::{Focus, PanelId},
 };
 use rte_text::Selection;
-use std::io::Write;
 
 /// Maior texto enviado ao terminal por OSC 52. Terminais e multiplexadores
 /// costumam recusar sequências maiores; acima disso o texto fica só no
@@ -67,32 +67,6 @@ pub(crate) struct TextHit {
 
 fn inside(area: Rect, column: u16, row: u16) -> bool {
     column >= area.x && column < area.right() && row >= area.y && row < area.bottom()
-}
-
-/// Sequência OSC 52 que pede ao terminal para copiar `text`.
-pub(crate) fn osc52(text: &str) -> String {
-    format!("\x1b]52;c;{}\x07", base64(text.as_bytes()))
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            if index <= chunk.len() {
-                out.push(TABLE[((n >> shift) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 impl Viewer {
@@ -304,11 +278,9 @@ impl Viewer {
         if text.len() > OSC52_LIMIT {
             self.message =
                 Some("Seleção grande demais para o terminal: copiada só dentro do editor.".into());
-        } else if self.osc52 {
-            let mut out = std::io::stdout();
-            let _ = out
-                .write_all(osc52(&text).as_bytes())
-                .and_then(|()| out.flush());
+        } else {
+            // O host envia ao terminal por OSC 52 depois desta entrada.
+            self.clipboard_request = Some(rats_runtime::Clipboard::Write(text.clone()));
         }
         self.clipboard = Some(text);
         true
@@ -369,20 +341,5 @@ impl Viewer {
             self.message = Some(self.describe(&error));
         }
         self.follow_cursor(id);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn encodes_base64() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64("olá".as_bytes()), "b2zDoQ==");
-        assert_eq!(osc52("a"), "\x1b]52;c;YQ==\x07");
     }
 }

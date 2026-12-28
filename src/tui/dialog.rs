@@ -150,8 +150,8 @@ impl Viewer {
         Some(view)
     }
 
-    /// Tecla segurada que o diálogo aceita: só digitar e apagar no campo do
-    /// "Salvar como".
+    /// Tecla segurada que o diálogo aceita: só apagar no campo do "Salvar
+    /// como" (a digitação segurada chega como `Event::Text`).
     pub(super) fn dialog_repeats(&self, chord: Chord) -> bool {
         matches!(
             self.dialog,
@@ -159,7 +159,7 @@ impl Viewer {
                 kind: Modal::SaveAs { .. },
                 ..
             })
-        ) && (chord.key == Key::Backspace || keys::typed(chord).is_some_and(|ch| !ch.is_control()))
+        ) && chord.key == Key::Backspace
     }
 
     /// Tecla com um diálogo aberto. Tecla segurada só chega aqui para digitar
@@ -210,15 +210,20 @@ impl Viewer {
                     *error = None;
                 }
             }
-            _ => {
-                if let Modal::SaveAs { input, error, .. } = &mut dialog.kind
-                    && let Some(ch) = keys::typed(chord)
-                    && !ch.is_control()
-                {
-                    input.push(ch);
-                    *error = None;
-                }
-            }
+            // Texto digitado chega depois, como `Event::Text`.
+            _ => {}
+        }
+    }
+
+    /// Texto digitado com um diálogo aberto: só o campo do caminho recebe.
+    pub(super) fn dialog_text(&mut self, text: &str) {
+        if let Some(DialogState {
+            kind: Modal::SaveAs { input, error, .. },
+            ..
+        }) = self.dialog.as_mut()
+        {
+            input.extend(text.chars().filter(|ch| !ch.is_control()));
+            *error = None;
         }
     }
 

@@ -137,7 +137,7 @@ fn clicking_tabs_and_the_explorer() {
 fn clicking_a_dialog_button() {
     let fixture = Fixture::new();
     let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
-    key(&mut viewer, Key::Char('x'), Modifiers::default());
+    super::tests::typed(&mut viewer, "x");
     key(&mut viewer, Key::Char('w'), ctrl());
     let (lines, _) = screen(&viewer, 80, 12);
     // Clicar fora dos botões não faz nada.
@@ -231,9 +231,7 @@ fn clicking_a_palette_result_picks_it() {
     let fixture = Fixture::new();
     let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
     key(&mut viewer, Key::Char('p'), ctrl());
-    for ch in "main".chars() {
-        key(&mut viewer, Key::Char(ch), Modifiers::default());
-    }
+    super::tests::typed(&mut viewer, "main");
     let (lines, _) = screen(&viewer, 80, 16);
     // Clicar na consulta não fecha a paleta.
     let (x, y) = find(&lines, "main");
@@ -280,7 +278,7 @@ fn dragging_past_the_bottom_never_scrolls_past_the_end() {
 fn pasting_keeps_its_own_undo_step_and_splits_on_carriage_returns() {
     let fixture = Fixture::new();
     let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
-    key(&mut viewer, Key::Char('a'), Modifiers::default());
+    super::tests::typed(&mut viewer, "a");
     viewer.update(Event::Input(Input::Paste("bc".into())));
     key(&mut viewer, Key::Char('z'), ctrl());
     assert_eq!(text_of(&viewer), "a# Projeto\n");

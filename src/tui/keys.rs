@@ -78,22 +78,6 @@ pub enum Edit {
     MoveLinesDown,
 }
 
-/// Caractere digitado. O `rats-terminal` entrega letras ASCII em minúsculas e
-/// indica o Shift à parte, então a maiúscula é refeita aqui.
-pub fn typed(chord: Chord) -> Option<char> {
-    let Modifiers {
-        shift,
-        control,
-        alt,
-        ..
-    } = chord.modifiers;
-    match chord.key {
-        // Ctrl+Alt é como alguns sistemas entregam o AltGr.
-        Key::Char(ch) if control == alt => Some(if shift { ch.to_ascii_uppercase() } else { ch }),
-        _ => None,
-    }
-}
-
 /// Ação da combinação no perfil clássico.
 pub fn classic(chord: Chord) -> Option<Action> {
     let Modifiers {
@@ -167,7 +151,8 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::PageDown, false, false) => movement(Motion::PageDown),
         (Key::Escape, false, false) => Some(Action::Escape),
         (Key::Enter, false, false) => Some(Action::Enter),
-        _ => typed(chord).map(|ch| Action::Edit(Edit::Insert(ch))),
+        // Texto digitado não vira ação: chega depois, como `Event::Text`.
+        _ => None,
     }
 }
 
@@ -201,18 +186,10 @@ mod tests {
                 ..Modifiers::default()
             },
         };
-        assert_eq!(
-            classic(plain(Key::Char('a'))),
-            Some(Action::Edit(Edit::Insert('a')))
-        );
-        assert_eq!(
-            classic(shifted(Key::Char('a'))),
-            Some(Action::Edit(Edit::Insert('A')))
-        );
-        assert_eq!(
-            classic(plain(Key::Char('ç'))),
-            Some(Action::Edit(Edit::Insert('ç')))
-        );
+        // Letras não viram ação: o texto chega como `Event::Text`.
+        assert_eq!(classic(plain(Key::Char('a'))), None);
+        assert_eq!(classic(shifted(Key::Char('a'))), None);
+        assert_eq!(classic(plain(Key::Char('ç'))), None);
         assert_eq!(
             classic(control(Key::Char('z'))),
             Some(Action::Edit(Edit::Undo))
