@@ -389,3 +389,14 @@ fn copying_asks_the_host_for_the_clipboard() {
         lines.join("\n")
     );
 }
+
+#[test]
+fn text_after_closing_the_palette_is_not_lost() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('p'), ctrl());
+    key(&mut viewer, Key::Escape, Modifiers::default());
+    // Texto confirmado pelo IME, sem tecla antes.
+    viewer.update(Event::Input(Input::Text("ã".into())));
+    assert_eq!(text_of(&viewer), "ã# Projeto\n");
+}

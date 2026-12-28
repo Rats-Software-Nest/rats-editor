@@ -257,9 +257,10 @@ impl Viewer {
                 Update::Draw
             }
             Input::Text(text) => {
-                if !self.swallow_repeat {
-                    self.typed_text(&text);
-                }
+                // Sem filtro de repetição: só Enter, Esc e cliques ligam
+                // `swallow_repeat`, e eles não geram texto; texto de IME ou
+                // de tecla morta pode chegar sem tecla antes.
+                self.typed_text(&text);
                 Update::Draw
             }
             Input::ClipboardError(error) => {
