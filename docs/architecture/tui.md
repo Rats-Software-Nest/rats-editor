@@ -3,8 +3,8 @@
 A tela do `rte` no terminal fica em `rats_editor::tui`. A parte 1 trouxe o
 visualizador (abrir, navegar, trocar de modo e de aba); a parte 2 trouxe a
 edição: digitar, apagar, recuar, desfazer, refazer, salvar e resolver mudanças
-externas; a parte 3 trouxe a paleta de comandos. Realce de sintaxe, diálogos
-desenhados e mouse completo vêm nas próximas partes.
+externas; a parte 3 trouxe a paleta de comandos e a parte 4, o realce de
+sintaxe. Diálogos desenhados e mouse completo vêm nas próximas partes.
 
 ## Bibliotecas
 
@@ -142,3 +142,28 @@ Comandos que mexem no texto (novo documento, recarregar, manter a versão)
 passam pelos mesmos caminhos dos atalhos. Comandos com argumentos obrigatórios
 (trocar de modo por nome, mostrar uma região) avisam que a paleta ainda não
 pede argumentos; os modos têm comandos próprios sem argumentos.
+
+## Realce de sintaxe (K.05)
+
+O realce fica em `rats_editor::highlight`, fora da TUI, para a GUI reaproveitar.
+Ele usa as gramáticas padrão do `syntect` 5.3 (a mesma versão e os mesmos
+recursos do `rats-widgets`, então não há cópia nova no grafo) e devolve papéis
+do `[syntax]` do `rats-theme` (`keyword`, `string`, `number`, `comment`,
+`function`, `macro`, `type`, `module`, `operator`, `parameter`) por trecho de
+linha. A linguagem vem da extensão ou do nome do arquivo e, sem caminho, da
+primeira linha (`#!/bin/bash`); ela aparece na barra de status.
+
+O `syntect` analisa do início do arquivo, então o estado é guardado a cada 128
+linhas. Depois de uma edição, cada ponto guardado é conferido pelo hash do
+bloco anterior e os pontos a partir do primeiro bloco alterado são refeitos.
+Recarregar o arquivo esquece a análise.
+
+A análise custa algumas dezenas de microssegundos por linha (em release,
+cerca de 2,2 s para percorrer 1 MB de Rust; a primeira tela leva 25 ms). Para a
+tela não travar, cada desenho tem 15 ms de prazo e cada tique, 150 ms: ao
+saltar para longe (Ctrl+End num arquivo grande), as linhas aparecem sem cor e
+ganham realce quando a análise chega lá. Arquivos acima de 8 MiB ou com
+linhas acima de 16 KiB não são realçados.
+
+Gramáticas fora do pacote padrão do `syntect` (TOML, por exemplo) ficam sem
+realce por enquanto.

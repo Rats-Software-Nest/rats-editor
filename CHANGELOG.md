@@ -40,6 +40,10 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente K (parte 4): realce de sintaxe com as gramáticas padrão do
+  `syntect` e as cores do `[syntax]` do `rats-theme`, em
+  `rats_editor::highlight`. Estado guardado a cada 128 linhas, prazo por
+  desenho e por tique, e a linguagem na barra de status.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.

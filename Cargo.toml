@@ -45,6 +45,8 @@ rats-widgets = { git = "https://github.com/Rats-Software-Nest/rats-widgets", rev
 tracing = "0.1.41"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
+# Mesma versão e recursos que o rats-widgets usa no realce, para uma só cópia no grafo.
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 
 [dev-dependencies]
 tempfile = "3"

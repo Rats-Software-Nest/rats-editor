@@ -1,6 +1,7 @@
 //! Desenho do visualizador (K.03, K.04, K.07 a K.09).
 
-use super::{PALETTE_ROWS, Viewer, keys::HINT, text};
+use super::{HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer, keys::HINT, text};
+use crate::highlight::Highlighter;
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -18,6 +19,7 @@ use rte_core::{
     modes::Region,
     ui::{Alignment, EntryKind, Focus, Level, PanelId},
 };
+use std::path::Path;
 use unicode_width::UnicodeWidthStr;
 
 /// Largura do explorador em colunas.
@@ -330,6 +332,29 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
 
     let selection_style = Style::default().bg(ui(theme, "selection"));
     let current_number = Style::default().fg(ui(theme, "foreground"));
+    let rows = usize::from(area.height).min(total - top);
+    let highlighted = {
+        let mut highlights = viewer.highlights.borrow_mut();
+        highlights.retain(|id, _| viewer.texts.get(*id).is_some());
+        let path = document.path().map(Path::to_path_buf);
+        let entry = highlights.entry(id).or_insert_with(|| {
+            (
+                path.clone(),
+                Highlighter::new(path.as_deref(), &text_buffer.line(0)),
+            )
+        });
+        if entry.0 != path {
+            *entry = (
+                path.clone(),
+                Highlighter::new(path.as_deref(), &text_buffer.line(0)),
+            );
+        }
+        // Sem prazo para alcançar a tela, desenha sem realce e o tique continua.
+        entry
+            .1
+            .spans(text_buffer, top..top + rows, HIGHLIGHT_DRAW_BUDGET)
+            .unwrap_or_default()
+    };
     for row in 0..area.height {
         let line = top + usize::from(row);
         if line >= total {
@@ -361,6 +386,13 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
             let x = area.x + gutter + column as u16;
             let byte = start + cell.byte;
             let mut style = Style::default();
+            if let Some(color) = highlighted
+                .get(usize::from(row))
+                .and_then(|spans| spans.iter().find(|(range, _)| range.contains(&cell.byte)))
+                .and_then(|(_, role)| theme.syntax(role.name()))
+            {
+                style = style.fg(color);
+            }
             if selected.contains(&byte) {
                 style = selection_style;
             }
@@ -411,6 +443,15 @@ fn draw_status(viewer: &Viewer, area: Rect, buffer: &mut Buffer) {
         });
     if let Some(position) = &position {
         right.insert(0, position.clone());
+    }
+    if let Some(language) = state.active().and_then(|id| {
+        viewer
+            .highlights
+            .borrow()
+            .get(&id)
+            .and_then(|(_, highlighter)| highlighter.language())
+    }) {
+        right.insert(1.min(right.len()), language.to_owned());
     }
     let left = left.join("  │  ");
     let available = usize::from(area.width).saturating_sub(left.width() + 4);

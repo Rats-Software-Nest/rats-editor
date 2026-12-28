@@ -809,6 +809,7 @@ dependencies = [
  "rats-widgets",
  "rte-core",
  "rte-text",
+ "syntect",
  "tempfile",
  "toml",
  "tracing",

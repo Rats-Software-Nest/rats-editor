@@ -12,6 +12,7 @@ pub mod text;
 
 use crate::{
     documents::Texts,
+    highlight::Highlighter,
     platform::{
         Directories, FsStore, access,
         external::ExternalChecks,
@@ -50,6 +51,10 @@ use std::{
 
 /// Idade máxima da listagem de arquivos do workspace usada pela paleta.
 const PROJECT_REFRESH: Duration = Duration::from_secs(30);
+
+/// Prazo do realce de sintaxe em cada desenho e em cada tique (K.05).
+pub(crate) const HIGHLIGHT_DRAW_BUDGET: Duration = Duration::from_millis(15);
+const HIGHLIGHT_TICK_BUDGET: Duration = Duration::from_millis(150);
 
 /// Itens visíveis da paleta de uma vez.
 pub(crate) const PALETTE_ROWS: usize = 12;
@@ -106,6 +111,9 @@ pub struct Viewer {
     viewport: Cell<(usize, usize)>,
     pending: Option<Pending>,
     pub(crate) prompt: Option<Prompt>,
+    /// Realce de sintaxe por documento, com o caminho usado para escolher a
+    /// gramática (K.05).
+    pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
     /// Arquivos do workspace (relativos à raiz) para a paleta, e quando foram
     /// listados: a listagem é refeita só depois de [`PROJECT_REFRESH`].
     project_files: Vec<PathBuf>,
@@ -162,6 +170,7 @@ impl Viewer {
             prompt: None,
             swallow_repeat: false,
             project_files: Vec::new(),
+            highlights: std::cell::RefCell::new(HashMap::new()),
             project_listed: None,
             palette_cache: std::cell::RefCell::new(None),
             message: None,
@@ -730,6 +739,24 @@ impl Viewer {
         render::explorer_fits(self.body_width.get())
     }
 
+    /// Avança o realce do documento ativo quando o desenho não alcançou a
+    /// tela no prazo. Devolve `true` se for preciso desenhar de novo.
+    fn catch_up_highlight(&mut self) -> bool {
+        let Some(id) = self.app.state.active() else {
+            return false;
+        };
+        let Some(text) = self.texts.get(id) else {
+            return false;
+        };
+        let mut highlights = self.highlights.borrow_mut();
+        match highlights.get_mut(&id) {
+            Some((_, highlighter)) if highlighter.pending() => {
+                highlighter.catch_up(text.editor.buffer(), HIGHLIGHT_TICK_BUDGET)
+            }
+            _ => false,
+        }
+    }
+
     /// Notificações que não são erro somem sozinhas depois de alguns segundos.
     fn expire_notice(&mut self) -> bool {
         let Some(last) = self.interface.notifications().items().last() else {
@@ -952,6 +979,9 @@ impl Viewer {
             match outcome {
                 Opened::Loaded(id, bytes) => {
                     self.texts.loaded(id, &bytes);
+                    // Texto novo (abertura ou recarregamento): a análise
+                    // guardada não vale mais.
+                    self.highlights.borrow_mut().remove(&id);
                 }
                 Opened::Failed(id) => {
                     let name = self.name(id);
@@ -1024,7 +1054,7 @@ impl CoreApplication for Viewer {
         let update = match event {
             Event::Input(input) => self.handle(input),
             Event::Tick => {
-                let expired = self.expire_notice();
+                let expired = self.expire_notice() | self.catch_up_highlight();
                 if self.check_external(false) | expired {
                     Update::Draw
                 } else {
@@ -1055,5 +1085,7 @@ impl View<()> for Viewer {
 mod tests;
 #[cfg(test)]
 mod tests_edit;
+#[cfg(test)]
+mod tests_highlight;
 #[cfg(test)]
 mod tests_palette;
