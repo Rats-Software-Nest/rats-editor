@@ -39,7 +39,9 @@ Caracteres que a fonte principal não tem (ideogramas, símbolos, emoji em
 contorno) vêm de fontes de reserva, na ordem de `fc-match --sort monospace`.
 Só entram as que a janela desenha: a primeira fonte de cada arquivo, em
 TrueType ou CFF, sem cores em bitmap e em estilo normal; no máximo 12 fontes
-e 64 MiB somados, porque ficam na memória. Sem o fontconfig, não há reservas.
+e 64 MiB somados, porque ficam na memória. Os bytes são conferidos antes
+(altura positiva, `hhea`, `hmtx`, sem `CBDT`/`sbix`), porque uma reserva que
+o `rats-wgpu` recusasse impediria a janela de abrir. Sem o fontconfig, não há reservas.
 Emoji coloridos em bitmap (Noto Color Emoji) não aparecem: é um limite do
 `ratatui-wgpu` 0.6.
 
@@ -54,6 +56,8 @@ o terminal não usa.
 
 `data/rats-editor.desktop` e `data/icons/hicolor/scalable/apps/rats-editor.svg`
 (folha de texto com cursor, nas cores do tema original).
+O atalho usa `Exec=rte --gui %f`: o `rte` aceita um caminho só, então abrir
+vários arquivos de uma vez pelo gerenciador inicia uma janela por arquivo.
 `scripts/install-desktop.sh` instala os dois em `$XDG_DATA_HOME` (padrão
 `~/.local/share`); o `rte` precisa estar no `PATH`. No X11 a janela é
 associada ao atalho por `StartupWMClass=rte`. No Wayland a associação usa o

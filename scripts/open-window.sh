@@ -27,7 +27,13 @@ for _ in $(seq 60); do
 done
 [[ -n "$window" ]] || { echo "a janela não abriu"; cat "$work/erros"; exit 1; }
 echo "janela $window aberta"
-title=$(xdotool getwindowname "$window")
+# A janela nasce com "rte" e recebe o título do documento logo depois.
+title=
+for _ in $(seq 20); do
+  title=$(xdotool getwindowname "$window")
+  [[ "$title" == "notas.txt — projeto — rte" ]] && break
+  sleep 0.5
+done
 echo "título: $title"
 [[ "$title" == "notas.txt — projeto — rte" ]] || { echo "título inesperado"; exit 1; }
 # Sem gerenciador de janelas, o foco é dado à mão.

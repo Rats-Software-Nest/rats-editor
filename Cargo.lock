@@ -2187,6 +2187,7 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
+ "ttf-parser",
  "unicode-segmentation",
  "unicode-width",
 ]
