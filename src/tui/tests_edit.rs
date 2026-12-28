@@ -303,3 +303,58 @@ fn reloading_from_the_conflict_dialog_asks_before_discarding() {
     assert_eq!(text_of(&viewer), "# Mudado lá fora, com outro tamanho\n");
     assert!(viewer.dialog.is_none());
 }
+
+#[test]
+fn holding_backspace_clears_the_save_as_path() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('n'), ctrl());
+    key(&mut viewer, Key::Char('s'), ctrl());
+    type_text(&mut viewer, "abc");
+    let repeat = |key: Key| {
+        Event::Input(Input::Key(
+            rats_input::Chord {
+                key,
+                modifiers: Modifiers::default(),
+            },
+            KeyState::Repeat,
+        ))
+    };
+    viewer.update(repeat(Key::Char('d')));
+    key(&mut viewer, Key::Backspace, Modifiers::default());
+    viewer.update(repeat(Key::Backspace));
+    viewer.update(repeat(Key::Backspace));
+    assert!(matches!(
+        &viewer.dialog.as_ref().unwrap().kind,
+        super::dialog::Modal::SaveAs { input, .. } if input == "a"
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_checks_the_target_again() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    let target = fixture.project.path().join("alvo.txt");
+    fs::write(&target, "antes\n").unwrap();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    key(&mut viewer, Key::Char('n'), ctrl());
+    type_text(&mut viewer, "x");
+    key(&mut viewer, Key::Char('s'), ctrl());
+    type_text(&mut viewer, "alvo.txt\n");
+    // Enquanto o diálogo de substituição está aberto, o destino vira um link
+    // para fora do projeto.
+    fs::remove_file(&target).unwrap();
+    fs::write(outside.path().join("fora.txt"), "fora\n").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("fora.txt"), &target).unwrap();
+    key(&mut viewer, Key::Left, Modifiers::default());
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert_eq!(
+        fs::read_to_string(outside.path().join("fora.txt")).unwrap(),
+        "fora\n"
+    );
+    assert!(matches!(
+        &viewer.dialog.as_ref().unwrap().kind,
+        super::dialog::Modal::SaveAs { error: Some(_), .. }
+    ));
+}

@@ -211,8 +211,9 @@ impl Viewer {
                     return Update::Idle;
                 }
                 if self.dialog.is_some() {
-                    // Tecla segurada não aciona botões nem confirma descartes.
-                    if state == KeyState::Press {
+                    // Tecla segurada não aciona botões nem confirma descartes;
+                    // só repete digitação e apagar no campo do caminho.
+                    if state == KeyState::Press || self.dialog_repeats(chord) {
                         self.dialog_key(chord);
                     }
                 } else if self.interface.palette().is_some() {

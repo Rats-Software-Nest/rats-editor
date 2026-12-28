@@ -150,8 +150,20 @@ impl Viewer {
         Some(view)
     }
 
-    /// Tecla com um diálogo aberto. Só toques chegam aqui: tecla segurada não
-    /// aciona botões.
+    /// Tecla segurada que o diálogo aceita: só digitar e apagar no campo do
+    /// "Salvar como".
+    pub(super) fn dialog_repeats(&self, chord: Chord) -> bool {
+        matches!(
+            self.dialog,
+            Some(DialogState {
+                kind: Modal::SaveAs { .. },
+                ..
+            })
+        ) && (chord.key == Key::Backspace || keys::typed(chord).is_some_and(|ch| !ch.is_control()))
+    }
+
+    /// Tecla com um diálogo aberto. Tecla segurada só chega aqui para digitar
+    /// e apagar no campo (ver [`Self::dialog_repeats`]): nunca aciona botões.
     pub(super) fn dialog_key(&mut self, chord: Chord) {
         self.message = None;
         let Some(dialog) = self.dialog.as_mut() else {
@@ -238,13 +250,31 @@ impl Viewer {
                 self.confirm_discard(token);
             }
             (Modal::SaveAs { .. }, 0) => self.confirm_save_as(),
-            (Modal::Replace { document, path, .. }, 0) => {
-                let (document, path) = (*document, path.clone());
-                self.dialog = None;
-                let result =
-                    self.texts
-                        .save_as(&mut self.app.state, &mut self.store, document, path);
-                self.report_save(document, result);
+            (
+                Modal::Replace {
+                    document, input, ..
+                },
+                0,
+            ) => {
+                let (document, input) = (*document, input.clone());
+                // O destino pode ter virado um link enquanto o diálogo estava
+                // aberto: a política de acesso é conferida de novo.
+                match self.save_target(&input) {
+                    Ok(path) => {
+                        self.dialog = None;
+                        let result = self.texts.save_as(
+                            &mut self.app.state,
+                            &mut self.store,
+                            document,
+                            path,
+                        );
+                        self.report_save(document, result);
+                    }
+                    Err(error) => {
+                        self.open_save_as(document, input);
+                        self.save_as_error(error);
+                    }
+                }
             }
             (Modal::Conflict { document }, 0 | 1) => {
                 let document = *document;
@@ -273,31 +303,10 @@ impl Viewer {
         else {
             return;
         };
-        let trimmed = input.trim();
-        if trimmed.is_empty() {
-            return self.save_as_error("Digite um caminho.");
-        }
-        let mut path = PathBuf::from(trimmed);
-        if path.is_relative() {
-            let base = self
-                .root
-                .clone()
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_default();
-            path = base.join(path);
-        }
-        let denied = match crate::platform::access::resolved_target(&path) {
-            Ok(resolved) => !matches!(
-                self.access.check_save(&path, &resolved),
-                AccessDecision::Allow
-            ),
-            Err(_) => return self.save_as_error("A pasta de destino não existe."),
+        let path = match self.save_target(&input) {
+            Ok(path) => path,
+            Err(error) => return self.save_as_error(error),
         };
-        if denied {
-            return self.save_as_error(
-                "Esse caminho não pode ser gravado (link para fora do projeto ou caminho inválido).",
-            );
-        }
         if path.exists() {
             self.dialog = Some(DialogState {
                 kind: Modal::Replace {
@@ -314,6 +323,32 @@ impl Viewer {
             .texts
             .save_as(&mut self.app.state, &mut self.store, document, path);
         self.report_save(document, result);
+    }
+
+    /// Caminho absoluto do destino digitado, se a política de acesso deixa
+    /// gravar nele.
+    fn save_target(&self, input: &str) -> Result<PathBuf, &'static str> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err("Digite um caminho.");
+        }
+        let mut path = PathBuf::from(trimmed);
+        if path.is_relative() {
+            let base = self
+                .root
+                .clone()
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            path = base.join(path);
+        }
+        let resolved = crate::platform::access::resolved_target(&path)
+            .map_err(|_| "A pasta de destino não existe.")?;
+        match self.access.check_save(&path, &resolved) {
+            AccessDecision::Allow => Ok(path),
+            _ => Err(
+                "Esse caminho não pode ser gravado (link para fora do projeto ou caminho inválido).",
+            ),
+        }
     }
 
     fn save_as_error(&mut self, text: &str) {
