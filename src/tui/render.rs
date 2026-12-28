@@ -39,6 +39,16 @@ fn ui(theme: &Theme, role: &str) -> Color {
         .unwrap_or(Color::Reset)
 }
 
+/// Largura do painel Busca: mais largo que o explorador quando há espaço,
+/// para caber o texto das linhas.
+fn search_width(body_width: u16) -> u16 {
+    if body_width >= 100 {
+        44
+    } else {
+        EXPLORER_WIDTH
+    }
+}
+
 /// O explorador cabe num corpo com esta largura.
 pub fn explorer_fits(body_width: u16) -> bool {
     body_width > EXPLORER_WIDTH + 10
@@ -77,18 +87,22 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     ])
     .areas(area);
 
-    let explorer_visible = viewer.interface.explorer().is_some()
-        && viewer
-            .interface
-            .visible_panels(state)
-            .contains(&PanelId::Explorer)
-        && explorer_fits(body.width);
+    let panels = viewer.interface.visible_panels(state);
+    let fits = explorer_fits(body.width);
+    let explorer_visible =
+        viewer.interface.explorer().is_some() && panels.contains(&PanelId::Explorer) && fits;
+    // O painel Busca divide a região lateral com o explorador (L.3).
+    let search_visible = viewer.root.is_some() && panels.contains(&PanelId::Search) && fits;
     viewer.body_width.set(body.width);
-    let [explorer_area, text_area] = Layout::horizontal([
-        Constraint::Length(if explorer_visible { EXPLORER_WIDTH } else { 0 }),
-        Constraint::Fill(1),
-    ])
-    .areas(body);
+    let side_width = if explorer_visible {
+        EXPLORER_WIDTH
+    } else if search_visible {
+        search_width(body.width)
+    } else {
+        0
+    };
+    let [explorer_area, text_area] =
+        Layout::horizontal([Constraint::Length(side_width), Constraint::Fill(1)]).areas(body);
 
     if show_tabs {
         draw_tabs(viewer, &tabs, tabs_area, buffer);
@@ -96,6 +110,9 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     if explorer_visible {
         draw_explorer(viewer, explorer_area, buffer);
     }
+    let search_cursor = search_visible
+        .then(|| draw_search(viewer, explorer_area, buffer))
+        .flatten();
     // A barra de busca ocupa a última linha da área de texto (L.1).
     let [text_area, find_area] = Layout::vertical([
         Constraint::Fill(1),
@@ -150,7 +167,7 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     let cursor = if dialog.is_some() {
         dialog_cursor
     } else {
-        palette_cursor.or(find_cursor).or(cursor)
+        palette_cursor.or(search_cursor).or(find_cursor).or(cursor)
     };
     if let Some(position) = cursor {
         frame.set_cursor_position(position);
@@ -680,6 +697,187 @@ fn draw_find(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
         let hint_x = area.right().saturating_sub(hint_width + 1);
         if hint_x > end + 1 {
             put(buffer, hint_x, y, hint, hint_width, muted);
+        }
+    }
+    cursor
+}
+
+/// Desenha o painel Busca e devolve a posição do cursor na consulta, com o
+/// foco nele.
+fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u16)> {
+    use super::search::Row;
+    let theme = &viewer.theme;
+    let state = &viewer.app.state;
+    let search = &viewer.project_search;
+    let focused = matches!(viewer.interface.focus(state), Focus::Panel(PanelId::Search));
+    let surface = Style::default()
+        .fg(ui(theme, "foreground"))
+        .bg(ui(theme, "surface"));
+    let muted = surface.fg(ui(theme, "muted"));
+    buffer.set_style(area, surface);
+    if area.height < 3 || area.width < 8 {
+        return None;
+    }
+    let inner = area.width.saturating_sub(2);
+    put(
+        buffer,
+        area.x + 1,
+        area.y,
+        "BUSCAR NO PROJETO",
+        inner,
+        surface
+            .fg(ui(theme, if focused { "focus" } else { "muted" }))
+            .add_modifier(Modifier::BOLD),
+    );
+    // Campo da consulta.
+    let field = surface.bg(ui(theme, "overlay"));
+    let field_area = Rect::new(area.x + 1, area.y + 1, inner, 1);
+    buffer.set_style(field_area, field);
+    let query = text::tail(
+        &text::sanitize(&search.query),
+        usize::from(inner.saturating_sub(1)),
+    );
+    let end = put(
+        buffer,
+        field_area.x,
+        field_area.y,
+        &query,
+        inner,
+        field.add_modifier(Modifier::BOLD),
+    );
+    let cursor = (focused && end < field_area.right()).then_some((end, field_area.y));
+    // Opções e situação.
+    let mut x = area.x + 1;
+    for (name, on) in [
+        ("Aa", search.options.case_sensitive),
+        ("Palavra", search.options.whole_word),
+        (".*", search.regex),
+    ] {
+        let style = if on {
+            surface
+                .bg(ui(theme, "selection"))
+                .add_modifier(Modifier::BOLD)
+        } else {
+            muted
+        };
+        x = put(
+            buffer,
+            x,
+            area.y + 2,
+            &format!(" {name} "),
+            area.right().saturating_sub(x + 1),
+            style,
+        ) + 1;
+    }
+    let (lines, files) = search.totals();
+    let status = if let Some(error) = &search.error {
+        format!("Expressão inválida: {error}")
+    } else if search.running.is_some() {
+        format!("Buscando… {lines} em {files}")
+    } else if let Some(summary) = &search.summary {
+        use crate::platform::project_search::Truncated;
+        let mut status = match (lines, files) {
+            (0, _) => "Nenhum resultado".to_owned(),
+            (1, _) => "1 resultado".to_owned(),
+            (lines, 1) => format!("{lines} resultados em 1 arquivo"),
+            (lines, files) => format!("{lines} resultados em {files} arquivos"),
+        };
+        match summary.truncated {
+            Some(Truncated::Results) => status.push_str(" (limite)"),
+            Some(Truncated::Files) => status.push_str(" (limite de arquivos)"),
+            None if summary.cancelled => status.push_str(" (cancelada)"),
+            None => {}
+        }
+        status
+    } else if search.query.is_empty() {
+        "Digite e tecle Enter".to_owned()
+    } else {
+        "Enter busca".to_owned()
+    };
+    let status_style = if search.error.is_some() {
+        surface.fg(ui(theme, "error"))
+    } else {
+        muted
+    };
+    let status_y = area.y + 3;
+    if status_y < area.bottom() {
+        put(buffer, area.x + 1, status_y, &status, inner, status_style);
+    }
+    // Lista: arquivos e linhas com resultado.
+    let list = Rect::new(
+        area.x,
+        area.y + 4,
+        area.width,
+        area.height.saturating_sub(4),
+    );
+    let rows = search.rows();
+    let height = usize::from(list.height);
+    let selected = search.selected.min(rows.len().saturating_sub(1));
+    let top = selected.saturating_sub(height.saturating_sub(1));
+    viewer.hits.borrow_mut().search = Some((list, top));
+    for (offset, row) in rows.iter().skip(top).take(height).enumerate() {
+        let y = list.y + offset as u16;
+        let mut style = surface;
+        if top + offset == selected {
+            style = style.bg(ui(theme, if focused { "selection" } else { "overlay" }));
+            buffer.set_style(Rect::new(list.x, y, list.width, 1), style);
+        }
+        match *row {
+            Row::File(file) => {
+                let path = search.results[file].path.to_string_lossy();
+                let count = search.results[file].lines.len();
+                let label = format!("{path} ({count})");
+                put(
+                    buffer,
+                    list.x + 1,
+                    y,
+                    &label,
+                    inner,
+                    style
+                        .fg(ui(theme, "primary_action"))
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+            Row::Line(file, line) => {
+                let found = &search.results[file].lines[line];
+                let number = format!("{:>5} ", found.line + 1);
+                let x = put(
+                    buffer,
+                    list.x + 1,
+                    y,
+                    &number,
+                    inner,
+                    style.fg(ui(theme, "muted")),
+                );
+                // O texto começa perto do primeiro resultado, sem o recuo.
+                let first = found.ranges.first().map_or(0, |range| range.start);
+                let trimmed = found.text.len() - found.text.trim_start().len();
+                let start = if first > 30 {
+                    first - 20
+                } else {
+                    trimmed.min(first)
+                };
+                let start = (0..=start)
+                    .rev()
+                    .find(|i| found.text.is_char_boundary(*i))
+                    .unwrap_or(0);
+                let width = list.right().saturating_sub(x + 1);
+                let mut column = x;
+                for (index, ch) in found.text[start..].char_indices() {
+                    let byte = start + index;
+                    let shown = text::sanitize(ch.encode_utf8(&mut [0; 4])).into_owned();
+                    let cell = if ch == '\t' { " ".to_owned() } else { shown };
+                    let cell_width = cell.width() as u16;
+                    if column + cell_width > x + width {
+                        break;
+                    }
+                    let mut cell_style = style;
+                    if found.ranges.iter().any(|range| range.contains(&byte)) {
+                        cell_style = cell_style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                    }
+                    column = put(buffer, column, y, &cell, cell_width, cell_style);
+                }
+            }
         }
     }
     cursor

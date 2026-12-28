@@ -21,7 +21,10 @@
 
 use super::Viewer;
 use rats_input::{Chord, Key};
-use rte_core::app::{DocumentId, StateError};
+use rte_core::{
+    app::{DocumentId, StateError},
+    ui::Focus,
+};
 use rte_text::{Direction, Pattern, SearchOptions, Selection};
 use std::{
     cell::RefCell,
@@ -248,7 +251,7 @@ impl Viewer {
     /// A barra recebe teclas e texto: está aberta e o foco está no texto
     /// (com o explorador em foco, as teclas vão para ele).
     pub(super) fn find_active(&self) -> bool {
-        self.find.is_some() && !self.explorer_focused()
+        self.find.is_some() && matches!(self.interface.focus(&self.app.state), Focus::Editor)
     }
 
     /// Fecha a barra e mantém a seleção.
@@ -277,7 +280,7 @@ impl Viewer {
             return match chord.key {
                 Key::Escape | Key::Delete | Key::Tab => plain,
                 Key::Char('c' | 'w' | 'r' | 'a') => m.alt && !m.control,
-                Key::Char('f' | 'h') => m.control && !m.alt,
+                Key::Char('f' | 'h') => m.control && !m.alt && !m.shift,
                 _ => false,
             };
         }
@@ -340,8 +343,9 @@ impl Viewer {
             }
             Key::Char('a') if m.alt && !m.control => self.replace_with(true),
             // Ctrl+F e Ctrl+H com a barra aberta pegam a seleção de novo.
-            Key::Char('f') if m.control && !m.alt => self.open_find(),
-            Key::Char('h') if m.control && !m.alt => self.open_replace(),
+            // Ctrl+Shift+F segue para o mapa normal (busca no projeto).
+            Key::Char('f') if m.control && !m.alt && !m.shift => self.open_find(),
+            Key::Char('h') if m.control && !m.alt && !m.shift => self.open_replace(),
             // Teclas que editariam o documento ficam na barra.
             Key::Delete if plain => {}
             _ => return false,

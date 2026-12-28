@@ -65,6 +65,7 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Ctrl+G | paleta: ir para linha (`:linha` ou `:linha:coluna`) |
 | Ctrl+F | buscar no arquivo (barra de busca) |
 | Ctrl+H | substituir no arquivo (barra com a linha de substituição) |
+| Ctrl+Shift+F ou Alt+F | buscar no projeto (painel Busca) |
 | F3, Shift+F3 | próximo e anterior resultado da última busca |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
@@ -262,6 +263,41 @@ na mesma posição (`ab|abc` com palavra inteira não acha `abc`).
 
 Num terminal que manda Ctrl+H no Backspace (código 0x08), Backspace abre a
 substituição; a maioria manda 0x7F.
+
+## Busca no projeto (L.3)
+
+Ctrl+Shift+F mostra o painel Busca na região lateral (no lugar do explorador)
+e põe o foco no campo da consulta. A maioria dos terminais manda Ctrl+Shift+F
+igual a Ctrl+F; nesses, use Alt+F. Uma seleção de uma linha vira a consulta
+(escapada, com a expressão regular ligada). O painel precisa de workspace e
+da mesma largura mínima do explorador; com 100 colunas ou mais, ele tem 44.
+
+| Tecla no painel | Ação |
+| --- | --- |
+| Enter | buscar; com resultados da consulta atual, abrir a linha selecionada |
+| ↑, ↓, PgUp, PgDn, Ctrl+Home, Ctrl+End | andar pela lista |
+| Alt+C, Alt+W, Alt+R | maiúsculas, palavra inteira e expressão regular (busca de novo) |
+| Backspace, digitar, colar | editar a consulta |
+| Esc | cancelar a busca em andamento e voltar ao texto |
+
+Clicar numa linha da lista também abre o arquivo. Abrir seleciona o primeiro
+resultado da linha e passa o foco ao texto. Teclas que editariam o documento
+não chegam a ele com o painel em foco; salvar, sair, trocar de documento e a
+paleta continuam valendo.
+
+A varredura (`platform::project_search`) roda numa thread com o crate
+`ignore`: respeita `.gitignore`, `.ignore` e o exclude do Git (mesmo sem
+repositório; ignores de pastas acima da raiz não valem), pula pastas ocultas, `.git`, `target` e `node_modules`, não
+segue links simbólicos e ignora arquivos binários (byte nulo nos primeiros
+8 KiB), maiores que 8 MiB ou que não são UTF-8. Limites: 50 000 arquivos
+lidos e 5 000 linhas com resultado; o painel mostra "(limite)". Os resultados
+chegam por arquivo, aos poucos, a cada tique (500 ms) e a cada tecla. A busca
+usa o mesmo `rte_text::Pattern` da barra (L.2) e lê o disco: alterações não
+salvas de documentos abertos não entram. Um resultado num arquivo que ainda
+espera confirmação (arquivo grande) abre sem pular para a linha, com um aviso.
+
+Fora desta parte: a paleta ainda não busca conteúdo, e substituir no projeto
+fica para a L.4.
 
 ## Realce de sintaxe (K.05)
 

@@ -32,6 +32,8 @@ pub(crate) struct Hits {
     pub tabs: Option<(u16, Vec<TabHit>)>,
     /// Área do explorador (sem o título) e o índice da primeira linha mostrada.
     pub explorer: Option<(Rect, usize)>,
+    /// Lista de resultados da busca no projeto e a primeira linha visível.
+    pub search: Option<(Rect, usize)>,
     /// Botões do diálogo aberto.
     pub buttons: Vec<Rect>,
     /// Caixa da paleta aberta e os resultados mostrados nela.
@@ -129,6 +131,12 @@ impl Viewer {
             && inside(area, column, row)
         {
             self.click_explorer(top + usize::from(row - area.y));
+            return;
+        }
+        if let Some((area, top)) = hits.search
+            && inside(area, column, row)
+        {
+            self.click_search(top + usize::from(row - area.y));
             return;
         }
         // A numeração também conta: clicar nela leva ao começo da linha.
@@ -327,6 +335,9 @@ impl Viewer {
             let query = format!("{}{}", palette.query(), first_line());
             palette.set_query(query);
             return;
+        }
+        if self.search_focused() {
+            return self.search_text(&text);
         }
         if self.find_active() {
             return self.find_text(&text);
