@@ -47,6 +47,8 @@ pub(crate) enum Modal {
     },
     /// O arquivo mudou fora do editor e não foi gravado.
     Conflict { document: DocumentId },
+    /// Substituir no projeto (L.4): linhas com resultado e arquivos marcados.
+    ProjectReplace { lines: usize, files: usize },
 }
 
 /// O que o desenho precisa para mostrar um diálogo.
@@ -146,6 +148,22 @@ impl Viewer {
                 selected: dialog.selected,
                 destructive: Some(0),
             },
+            Modal::ProjectReplace { lines, files } => DialogView {
+                title: "Substituir no projeto".into(),
+                message: format!(
+                    "Trocar os resultados de {lines} {} em {files} {} por \"{}\"? Arquivos fechados são gravados agora; os abertos recebem a troca no texto, com desfazer.",
+                    if *lines == 1 { "linha" } else { "linhas" },
+                    if *files == 1 { "arquivo" } else { "arquivos" },
+                    super::text::sanitize(
+                        self.project_search.replace.as_deref().unwrap_or_default()
+                    )
+                ),
+                input: None,
+                error: None,
+                buttons: vec!["Substituir", "Cancelar"],
+                selected: dialog.selected,
+                destructive: Some(0),
+            },
         };
         Some(view)
     }
@@ -239,7 +257,7 @@ impl Viewer {
             Modal::Replace {
                 document, input, ..
             } => self.open_save_as(document, input),
-            Modal::SaveAs { .. } | Modal::Conflict { .. } => {}
+            Modal::SaveAs { .. } | Modal::Conflict { .. } | Modal::ProjectReplace { .. } => {}
         }
     }
 
@@ -280,6 +298,10 @@ impl Viewer {
                         self.save_as_error(error);
                     }
                 }
+            }
+            (Modal::ProjectReplace { .. }, 0) => {
+                self.dialog = None;
+                self.replace_in_project();
             }
             (Modal::Conflict { document }, 0 | 1) => {
                 let document = *document;

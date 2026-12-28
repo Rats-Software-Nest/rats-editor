@@ -159,6 +159,21 @@ impl Pattern {
             .cloned()
     }
 
+    /// `text` com todos os resultados trocados por `replacement` (expandido
+    /// como em [`Pattern::expand`]) e quantos foram trocados.
+    pub fn replace_all(&self, text: &str, replacement: &str) -> (String, usize) {
+        let found = self.find_all(text);
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for range in &found {
+            out.push_str(&text[last..range.start]);
+            out.push_str(&self.expand(text, range.clone(), replacement));
+            last = range.end;
+        }
+        out.push_str(&text[last..]);
+        (out, found.len())
+    }
+
     /// Texto que substitui o resultado `found`. Na expressão regular,
     /// `$1`, `${nome}` e `$$` vêm dos grupos; no literal, `replacement` entra
     /// como está.
@@ -260,5 +275,16 @@ mod tests {
         assert_eq!(pattern.expand("a", 0..1, "$1"), "$1");
         assert_eq!(pattern.find_between("a a a", 1..3), Some(2..3));
         assert_eq!(pattern.find_previous("a a", 2), Some(0..1));
+    }
+
+    #[test]
+    fn replace_all_expands_groups() {
+        let pattern = Pattern::regex(r"(\w)=(\d)", EXACT).unwrap();
+        assert_eq!(
+            pattern.replace_all("a=1 b=2", "$2=$1"),
+            ("1=a 2=b".to_owned(), 2)
+        );
+        let literal = Pattern::literal("x", EXACT);
+        assert_eq!(literal.replace_all("axbx", "$1"), ("a$1b$1".to_owned(), 2));
     }
 }

@@ -66,6 +66,7 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Ctrl+F | buscar no arquivo (barra de busca) |
 | Ctrl+H | substituir no arquivo (barra com a linha de substituição) |
 | Ctrl+Shift+F ou Alt+F | buscar no projeto (painel Busca) |
+| Ctrl+H, Alt+X, Alt+A (no painel Busca) | substituir no projeto |
 | F3, Shift+F3 | próximo e anterior resultado da última busca |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
@@ -296,8 +297,32 @@ usa o mesmo `rte_text::Pattern` da barra (L.2) e lê o disco: alterações não
 salvas de documentos abertos não entram. Um resultado num arquivo que ainda
 espera confirmação (arquivo grande) abre sem pular para a linha, com um aviso.
 
-Fora desta parte: a paleta ainda não busca conteúdo, e substituir no projeto
-fica para a L.4.
+Fora desta parte: a paleta ainda não busca conteúdo.
+
+## Substituir no projeto (L.4)
+
+Com o painel Busca em foco, Ctrl+H mostra o campo "Substituir" (de novo,
+esconde) e Tab troca de campo. Os cabeçalhos de arquivo ganham `[x]`; Alt+X
+tira ou devolve o arquivo da linha selecionada. Alt+A, ou Enter no campo
+"Substituir", abre um diálogo com as contagens, com "Cancelar" escolhido.
+A expressão regular aceita `$1` e `${nome}` como na barra (L.2).
+
+Só os resultados da busca atual valem: se a consulta ou as opções mudaram,
+se a busca ainda roda, foi cancelada ou parou num limite, o painel pede para
+buscar de novo.
+
+- Arquivos fechados (`platform::project_replace`): lidos de novo pelo
+  `FsStore`; se a marca (data e tamanho) mudou desde a busca, ficam de fora.
+  Senão, todos os resultados são trocados e o arquivo é gravado de forma
+  atômica com a mesma checagem de conflito do salvar, mantendo a BOM. Links
+  simbólicos e arquivos sem permissão de escrita ficam de fora.
+- Documentos abertos: recebem a troca no texto, numa única entrada do
+  histórico (um Ctrl+Z desfaz), e não são salvos. Somente leitura ou ainda
+  carregando ficam de fora.
+
+Depois, a linha de avisos resume o que foi trocado e o que ficou de fora, e a
+busca roda de novo. A busca lê o disco, então documentos abertos e ainda não
+salvos continuam aparecendo com o conteúdo antigo até serem salvos.
 
 ## Realce de sintaxe (K.05)
 

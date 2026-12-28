@@ -12,7 +12,8 @@
 //! A busca lê o disco: alterações não salvas de documentos abertos não
 //! entram.
 
-use super::workspace::SEARCH_SKIPPED;
+use super::{fs_store::stamp_of, workspace::SEARCH_SKIPPED};
+use rte_core::app::store::FileStamp;
 use rte_text::Pattern;
 use std::{
     fs,
@@ -67,6 +68,9 @@ pub struct LineMatch {
 pub struct FileMatches {
     pub path: PathBuf,
     pub lines: Vec<LineMatch>,
+    /// Marca do arquivo quando foi lido, para a substituição (L.4) recusar
+    /// um arquivo que mudou depois da busca.
+    pub stamp: FileStamp,
 }
 
 /// Por que a busca parou antes de ler tudo.
@@ -206,7 +210,7 @@ pub fn search(
             break;
         }
         summary.files += 1;
-        let Some(text) = read_text(entry.path(), limits.max_file_bytes) else {
+        let Some((text, stamp)) = read_text(entry.path(), limits.max_file_bytes) else {
             summary.skipped += 1;
             continue;
         };
@@ -226,7 +230,7 @@ pub fn search(
             .strip_prefix(root)
             .unwrap_or(entry.path())
             .to_path_buf();
-        found(FileMatches { path, lines });
+        found(FileMatches { path, lines, stamp });
         if summary.truncated.is_some() {
             break;
         }
@@ -236,11 +240,13 @@ pub fn search(
 
 /// Texto do arquivo, ou `None` se for grande demais, binário, não UTF-8 ou
 /// ilegível. A marca de ordem de bytes do UTF-8 é removida, como no editor.
-fn read_text(path: &Path, max_bytes: u64) -> Option<String> {
+fn read_text(path: &Path, max_bytes: u64) -> Option<(String, FileStamp)> {
     let mut file = fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > max_bytes {
+    let metadata = file.metadata().ok()?;
+    if metadata.len() > max_bytes {
         return None;
     }
+    let stamp = stamp_of(&metadata);
     let mut bytes = Vec::new();
     file.by_ref()
         .take(max_bytes + 1)
@@ -253,7 +259,7 @@ fn read_text(path: &Path, max_bytes: u64) -> Option<String> {
     if text.starts_with('\u{feff}') {
         text.drain(..'\u{feff}'.len_utf8());
     }
-    Some(text)
+    Some((text, stamp))
 }
 
 /// Resultados de `pattern` em `text`, agrupados por linha.

@@ -745,7 +745,49 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
         inner,
         field.add_modifier(Modifier::BOLD),
     );
-    let cursor = (focused && end < field_area.right()).then_some((end, field_area.y));
+    use super::search::Field;
+    let mut cursor = (focused && search.field == Field::Query && end < field_area.right())
+        .then_some((end, field_area.y));
+    // Campo da substituição (L.4), quando visível.
+    let mut top_y = area.y + 2;
+    if let Some(replace) = &search.replace {
+        let replace_area = Rect::new(area.x + 1, top_y, inner, 1);
+        buffer.set_style(replace_area, field);
+        let shown = text::tail(
+            &text::sanitize(replace),
+            usize::from(inner.saturating_sub(1)),
+        );
+        let end = if replace.is_empty() && search.field != Field::Replace {
+            put(
+                buffer,
+                replace_area.x,
+                top_y,
+                "Substituir por…",
+                inner,
+                field.fg(ui(theme, "muted")),
+            )
+        } else {
+            put(
+                buffer,
+                replace_area.x,
+                top_y,
+                &shown,
+                inner,
+                field.add_modifier(Modifier::BOLD),
+            )
+        };
+        if focused && search.field == Field::Replace && end < replace_area.right() {
+            cursor = Some((
+                if replace.is_empty() {
+                    replace_area.x
+                } else {
+                    end
+                },
+                top_y,
+            ));
+        }
+        top_y += 1;
+    }
     // Opções e situação.
     let mut x = area.x + 1;
     for (name, on) in [
@@ -763,7 +805,7 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
         x = put(
             buffer,
             x,
-            area.y + 2,
+            top_y,
             &format!(" {name} "),
             area.right().saturating_sub(x + 1),
             style,
@@ -788,6 +830,9 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
             None if summary.cancelled => status.push_str(" (cancelada)"),
             None => {}
         }
+        if search.replace.is_some() && lines > 0 {
+            status.push_str(" · Alt+A substitui");
+        }
         status
     } else if search.query.is_empty() {
         "Digite e tecle Enter".to_owned()
@@ -799,17 +844,13 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
     } else {
         muted
     };
-    let status_y = area.y + 3;
+    let status_y = top_y + 1;
     if status_y < area.bottom() {
         put(buffer, area.x + 1, status_y, &status, inner, status_style);
     }
     // Lista: arquivos e linhas com resultado.
-    let list = Rect::new(
-        area.x,
-        area.y + 4,
-        area.width,
-        area.height.saturating_sub(4),
-    );
+    let list_y = (status_y + 1).min(area.bottom());
+    let list = Rect::new(area.x, list_y, area.width, area.bottom() - list_y);
     let rows = search.rows();
     let height = usize::from(list.height);
     let selected = search.selected.min(rows.len().saturating_sub(1));
@@ -826,7 +867,12 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
             Row::File(file) => {
                 let path = search.results[file].path.to_string_lossy();
                 let count = search.results[file].lines.len();
-                let label = format!("{path} ({count})");
+                let mark = match (&search.replace, search.excluded.contains(&file)) {
+                    (None, _) => "",
+                    (Some(_), false) => "[x] ",
+                    (Some(_), true) => "[ ] ",
+                };
+                let label = format!("{mark}{path} ({count})");
                 put(
                     buffer,
                     list.x + 1,
