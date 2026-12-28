@@ -16,6 +16,7 @@ cat >"$work/conduzir.sh" <<'SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
 binary=$1 work=$2
+trap 'status=$?; echo "falhou (saída $status) na linha $LINENO"; cat "$work/erros" 2>/dev/null' ERR
 "$binary" --gui --minimal "$work/projeto/notas.txt" 2>"$work/erros" &
 pid=$!
 window=
@@ -25,13 +26,15 @@ for _ in $(seq 60); do
   sleep 0.5
 done
 [[ -n "$window" ]] || { echo "a janela não abriu"; cat "$work/erros"; exit 1; }
-xdotool windowfocus --sync "$window"
-sleep 1
+echo "janela $window aberta"
+# Sem gerenciador de janelas, o foco é dado à mão.
+xdotool windowfocus "$window" || true
+sleep 2
 xdotool key --delay 120 End Caps_Lock a b Caps_Lock c ctrl+s
 sleep 1
 xdotool key ctrl+q
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
-if kill -0 "$pid" 2>/dev/null; then kill "$pid"; echo "o rte não fechou"; exit 1; fi
+if kill -0 "$pid" 2>/dev/null; then kill "$pid"; echo "o rte não fechou"; cat "$work/erros"; exit 1; fi
 wait "$pid"
 SCRIPT
 chmod +x "$work/conduzir.sh"
@@ -41,5 +44,6 @@ env -u WAYLAND_DISPLAY WGPU_BACKEND=vulkan XDG_STATE_HOME="$work/estado" XDG_CON
   "$work/conduzir.sh" "$binary" "$work"
 
 content=$(cat "$work/projeto/notas.txt")
+[[ -s "$work/erros" ]] && { echo "Mensagens do rte:"; cat "$work/erros"; }
 echo "Arquivo gravado: $content"
 [[ "$content" == "gatoABc" ]]
