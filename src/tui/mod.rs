@@ -26,7 +26,7 @@ use crate::{
 };
 use keys::{Action, Edit, Motion};
 use rats_core::{AppInfo, Application as CoreApplication, Update};
-use rats_input::{Event as Input, KeyState, Mouse};
+use rats_input::{Event as Input, Key, KeyState, Mouse};
 use rats_runtime::{Event, Runtime, View};
 use rats_theme::Theme;
 use rats_widgets::ColorDepth;
@@ -111,6 +111,10 @@ pub struct Viewer {
     pub(crate) clipboard: Option<String>,
     /// Cópia pedida ao host (OSC 52 no terminal), entregue pela `View`.
     clipboard_request: Option<rats_runtime::Clipboard>,
+    /// Frontend de janela (Frente M).
+    window: bool,
+    /// Letra da última tecla com Alt na janela, cujo texto é descartado.
+    alt_letter: Option<char>,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -171,6 +175,8 @@ impl Viewer {
             dragging: None,
             clipboard: None,
             clipboard_request: None,
+            window: false,
+            alt_letter: None,
             find: None,
             last_search: Default::default(),
             project_search: Default::default(),
@@ -224,6 +230,13 @@ impl Viewer {
         self.depth = depth;
     }
 
+    /// O editor roda numa janela (Frente M): Ctrl+V lê a área de
+    /// transferência do sistema, e a letra de um atalho com Alt não vira
+    /// texto.
+    pub fn set_window(&mut self, window: bool) {
+        self.window = window;
+    }
+
     pub fn interface(&self) -> &Interface {
         &self.interface
     }
@@ -231,6 +244,16 @@ impl Viewer {
     fn handle(&mut self, input: Input) -> Update {
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
+                // A janela manda o texto de Alt+letra (para o AltGr); a letra
+                // de um atalho com Alt não deve ser digitada.
+                self.alt_letter = match chord.key {
+                    Key::Char(letter)
+                        if self.window && chord.modifiers.alt && !chord.modifiers.control =>
+                    {
+                        Some(letter)
+                    }
+                    _ => None,
+                };
                 if state == KeyState::Press {
                     self.swallow_repeat = false;
                 } else if self.swallow_repeat {
@@ -280,14 +303,38 @@ impl Viewer {
                 // Sem filtro de repetição: só Enter, Esc e cliques ligam
                 // `swallow_repeat`, e eles não geram texto; texto de IME ou
                 // de tecla morta pode chegar sem tecla antes.
-                self.typed_text(&text);
+                let alt_letter = self.alt_letter.take().is_some_and(|letter| {
+                    let mut chars = text.chars();
+                    chars
+                        .next()
+                        .is_some_and(|ch| ch.to_lowercase().eq(letter.to_lowercase()))
+                        && chars.next().is_none()
+                });
+                if !alt_letter {
+                    self.typed_text(&text);
+                }
+                Update::Draw
+            }
+            Input::Close => {
+                // Fechar a janela vale como Ctrl+Q: pergunta sobre alterações
+                // não salvas e grava a sessão.
+                if self.dialog.is_none() {
+                    self.command(Invocation::new(ids::QUIT));
+                }
                 Update::Draw
             }
             Input::ClipboardError(error) => {
-                self.message = Some(format!(
-                    "O terminal recusou a cópia ({}). O texto continua no editor para Ctrl+V.",
-                    text::sanitize(&error)
-                ));
+                self.message = Some(if self.window {
+                    format!(
+                        "A área de transferência do sistema falhou ({}).",
+                        text::sanitize(&error)
+                    )
+                } else {
+                    format!(
+                        "O terminal recusou a cópia ({}). O texto continua no editor para Ctrl+V.",
+                        text::sanitize(&error)
+                    )
+                });
                 Update::Draw
             }
             Input::Focus(true) => {
@@ -337,6 +384,11 @@ impl Viewer {
                 self.copy();
             }
             Action::Cut => self.cut(),
+            // Na janela, colar lê a área de transferência do sistema; o
+            // texto volta como `Input::Paste`.
+            Action::Paste if self.window => {
+                self.clipboard_request = Some(rats_runtime::Clipboard::Read);
+            }
             Action::Paste => self.paste_internal(),
             Action::Find => self.open_find(),
             Action::ProjectSearch => self.open_project_search(),
@@ -1074,6 +1126,11 @@ impl View<()> for Viewer {
         self.clipboard_request.take()
     }
 
+    /// A janela só fecha pelo fluxo do Ctrl+Q (ver `Input::Close`).
+    fn allow_window_close(&self) -> bool {
+        false
+    }
+
     fn shutdown(&mut self) {
         self.persist();
     }
@@ -1093,3 +1150,5 @@ mod tests_mouse;
 mod tests_palette;
 #[cfg(test)]
 mod tests_search;
+#[cfg(test)]
+mod tests_window;

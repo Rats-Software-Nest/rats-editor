@@ -10,7 +10,13 @@ O que a janela muda:
 - o texto digitado chega como `Event::Text`, com Caps Lock, acentos
   compostos e IME, sem depender do terminal;
 - copiar vai direto para a área de transferência do sistema (o host da
-  janela atende o pedido do editor, sem o limite do OSC 52);
+  janela atende o pedido do editor, sem o limite do OSC 52), e Ctrl+V cola
+  o que estiver nela, inclusive o que veio de outro programa;
+- fechar a janela vale como Ctrl+Q: pergunta sobre alterações não salvas e
+  grava a sessão;
+- a janela manda o texto de Alt+letra (para o AltGr funcionar); quando a
+  letra é a mesma da tecla, ela não é digitada, então Alt+F abre a busca no
+  projeto sem escrever um "f";
 - cores em 24 bits sempre.
 
 ## Fonte e tamanho

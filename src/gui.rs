@@ -88,6 +88,7 @@ pub fn run(mut viewer: Viewer) -> io::Result<()> {
     let family = font(&appearance)?;
     // A janela desenha qualquer cor.
     viewer.set_color_depth(ColorDepth::TrueColor);
+    viewer.set_window(true);
     let capacity = NonZeroUsize::new(16).expect("capacidade positiva");
     let (runtime, _sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
     rats_wgpu::run_with_resources(
