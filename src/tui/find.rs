@@ -164,43 +164,85 @@ impl Viewer {
             self.message = Some("O documento ainda não foi carregado.".into());
             return;
         };
-        let selection = text.editor.selection();
-        let selected = text.editor.selected_text();
-        let query = if !selected.is_empty() && !selected.contains(['\n', '\r']) {
-            clean(&selected)
-        } else if let Some(bar) = &self.find {
-            bar.query.clone()
-        } else {
-            self.last_search.query.clone()
-        };
-        let (options, regex) = self
-            .find
-            .as_ref()
-            .map_or((self.last_search.options, self.last_search.regex), |bar| {
-                (bar.options, bar.regex)
-            });
-        let open_replace = self.find.as_ref().and_then(|bar| bar.replace.clone());
-        let replace = if replace || open_replace.is_some() {
-            Some(open_replace.unwrap_or_else(|| self.last_search.replace.clone()))
-        } else {
-            None
-        };
-        let field = if replace.is_some() && !query.is_empty() {
-            Field::Replace
-        } else {
-            Field::Query
-        };
+        let rows_before = self.find_rows();
         self.interface.focus_editor();
-        self.find = Some(FindBar {
-            query,
-            options,
-            regex,
-            replace,
-            field,
-            origin: Some((id, selection)),
-            pattern: Default::default(),
-            count: Default::default(),
-        });
+        if let Some(bar) = self.find.as_mut() {
+            // Com a barra aberta, Ctrl+F e Ctrl+H só trocam a linha de
+            // substituição e o campo: a seleção já é o resultado da consulta.
+            if replace {
+                bar.replace
+                    .get_or_insert_with(|| self.last_search.replace.clone());
+                bar.field = if bar.query.is_empty() {
+                    Field::Query
+                } else {
+                    Field::Replace
+                };
+            } else {
+                if let Some(text) = bar.replace.take() {
+                    self.last_search.replace = text;
+                }
+                bar.field = Field::Query;
+            }
+        } else {
+            let selection = text.editor.selection();
+            let selected = text.editor.selected_text();
+            let (options, regex) = (self.last_search.options, self.last_search.regex);
+            let query = if !selected.is_empty() && !selected.contains(['\n', '\r']) {
+                // A seleção é texto literal: na expressão regular, escapa.
+                let selected = clean(&selected);
+                if regex {
+                    Pattern::escape(&selected)
+                } else {
+                    selected
+                }
+            } else {
+                self.last_search.query.clone()
+            };
+            let replace = replace.then(|| self.last_search.replace.clone());
+            let field = if replace.is_some() && !query.is_empty() {
+                Field::Replace
+            } else {
+                Field::Query
+            };
+            self.find = Some(FindBar {
+                query,
+                options,
+                regex,
+                replace,
+                field,
+                origin: Some((id, selection)),
+                pattern: Default::default(),
+                count: Default::default(),
+            });
+        }
+        // A barra cobre linhas do texto: o cursor continua visível.
+        let added = self.find_rows().saturating_sub(rows_before);
+        if added > 0 {
+            let (rows, columns) = self.viewport.get();
+            self.viewport
+                .set((rows.saturating_sub(added).max(1), columns));
+            self.follow_cursor(id);
+        }
+    }
+
+    /// Linhas que a barra ocupa (sem contar o limite da tela).
+    fn find_rows(&self) -> usize {
+        match &self.find {
+            None => 0,
+            Some(bar) if bar.replace.is_some() => 2,
+            Some(_) => 1,
+        }
+    }
+
+    /// Com a linha de substituição escondida (tela baixa demais), a digitação
+    /// volta para a consulta.
+    fn sync_find_field(&mut self) {
+        let hidden = self.find_replace_hidden.get();
+        if let Some(bar) = self.find.as_mut()
+            && hidden
+        {
+            bar.field = Field::Query;
+        }
     }
 
     /// A barra recebe teclas e texto: está aberta e o foco está no texto
@@ -239,6 +281,7 @@ impl Viewer {
                 _ => false,
             };
         }
+        self.sync_find_field();
         let replacing = self
             .find
             .as_ref()
@@ -269,6 +312,7 @@ impl Viewer {
             Key::Tab if plain => {
                 if let Some(bar) = self.find.as_mut()
                     && bar.replace.is_some()
+                    && !self.find_replace_hidden.get()
                 {
                     bar.field = match bar.field {
                         Field::Query => Field::Replace,
@@ -307,6 +351,7 @@ impl Viewer {
 
     /// Texto digitado ou colado no campo em edição.
     pub(super) fn find_text(&mut self, text: &str) {
+        self.sync_find_field();
         let text = clean(text);
         let Some(bar) = self.find.as_mut().filter(|_| !text.is_empty()) else {
             return;
@@ -506,7 +551,15 @@ impl Viewer {
                 if from > text.len() {
                     break None;
                 }
-                let mut end = (from + COUNT_CHUNK).min(text.len() + 1);
+                // O literal busca em pedaços, com o prazo entre eles. A
+                // expressão regular não tem como parar no fim do pedaço sem
+                // refazer a busca até o fim do texto: busca até o próximo
+                // resultado de uma vez (cada trecho é lido uma vez só).
+                let mut end = if pattern.is_regex() {
+                    text.len() + 1
+                } else {
+                    (from + COUNT_CHUNK).min(text.len() + 1)
+                };
                 while end <= text.len() && !text.is_char_boundary(end) {
                     end += 1;
                 }

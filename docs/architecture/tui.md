@@ -249,6 +249,17 @@ inválida mostra o erro na barra no lugar da contagem, e Enter ou Alt+A só
 avisam. Em documentos somente leitura a busca funciona e a substituição é
 recusada com aviso.
 
+Com a barra aberta, Ctrl+H abre a linha de substituição e Ctrl+F a fecha, sem
+trocar a consulta. Ao abrir a barra com uma seleção e a expressão regular
+ligada, a seleção entra escapada (`a.b` vira `a\.b`). Numa tela baixa demais
+para a segunda linha, a digitação vai para a consulta.
+
+Limites conhecidos: na expressão regular, a contagem busca até o próximo
+resultado de uma vez (sem resultados, percorre o resto do arquivo num único
+desenho); e um resultado recusado por palavra inteira ou por cortar um
+grapheme faz a busca seguir do caractere seguinte, sem tentar outro resultado
+na mesma posição (`ab|abc` com palavra inteira não acha `abc`).
+
 Num terminal que manda Ctrl+H no Backspace (código 0x08), Backspace abre a
 substituição; a maioria manda 0x7F.
 

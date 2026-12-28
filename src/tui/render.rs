@@ -107,6 +107,12 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
         }),
     ])
     .areas(text_area);
+    viewer.find_replace_hidden.set(
+        viewer
+            .find
+            .as_ref()
+            .is_some_and(|bar| bar.replace.is_some() && find_area.height < 2),
+    );
     let cursor = draw_text(viewer, text_area, buffer);
     let find_cursor = (find_area.height > 0)
         .then(|| draw_find(viewer, find_area, buffer))

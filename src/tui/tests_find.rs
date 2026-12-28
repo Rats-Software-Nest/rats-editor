@@ -376,3 +376,57 @@ fn ctrl_h_with_a_query_types_into_the_replacement() {
     key(&mut viewer, Key::Char('h'), ctrl());
     assert_eq!(viewer.find.as_ref().unwrap().replace.as_deref(), Some("y"));
 }
+
+#[test]
+fn reopening_keeps_the_regex_and_ctrl_f_leaves_replace() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&sample(&fixture), Mode::Minimal);
+    key(&mut viewer, Key::Char('f'), ctrl());
+    key(&mut viewer, Key::Char('r'), alt());
+    typed(&mut viewer, r"g\w+");
+    // Ctrl+H com a barra aberta não troca a consulta pelo resultado.
+    key(&mut viewer, Key::Char('h'), ctrl());
+    let bar = viewer.find.as_ref().unwrap();
+    assert_eq!(bar.query, r"g\w+");
+    assert_eq!(bar.field, super::find::Field::Replace);
+    // Ctrl+F fecha a substituição e volta para a consulta.
+    key(&mut viewer, Key::Char('f'), ctrl());
+    typed(&mut viewer, "s");
+    let bar = viewer.find.as_ref().unwrap();
+    assert!(bar.replace.is_none());
+    assert_eq!(bar.query, r"g\w+s");
+    // Ao abrir de novo, a seleção vira expressão escapada.
+    key(&mut viewer, Key::Escape, plain());
+    key(&mut viewer, Key::Home, plain());
+    key(&mut viewer, Key::End, shift());
+    key(&mut viewer, Key::Char('f'), ctrl());
+    assert_eq!(viewer.find.as_ref().unwrap().query, "gatos gato");
+    key(&mut viewer, Key::Escape, plain());
+    let path = fixture.project.path().join("ponto.txt");
+    fs::write(&path, "a.b\n").unwrap();
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    key(&mut viewer, Key::Char('f'), ctrl());
+    key(&mut viewer, Key::Char('r'), alt());
+    key(&mut viewer, Key::Escape, plain());
+    key(&mut viewer, Key::End, shift());
+    key(&mut viewer, Key::Char('f'), ctrl());
+    assert_eq!(viewer.find.as_ref().unwrap().query, r"a\.b");
+}
+
+#[test]
+fn hidden_replace_row_sends_typing_to_the_query() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&sample(&fixture), Mode::Minimal);
+    key(&mut viewer, Key::Char('f'), ctrl());
+    typed(&mut viewer, "gato");
+    key(&mut viewer, Key::Char('h'), ctrl());
+    // Tela com duas linhas: a substituição não cabe.
+    let (lines, _) = screen(&viewer, 60, 2);
+    assert!(viewer.find_replace_hidden.get(), "{lines:?}");
+    typed(&mut viewer, "s");
+    key(&mut viewer, Key::Enter, plain());
+    let bar = viewer.find.as_ref().unwrap();
+    assert_eq!(bar.query, "gatos");
+    assert_eq!(bar.replace.as_deref(), Some(""));
+    assert_eq!(text_of(&viewer), "gato Gato\ngatos gato\n");
+}

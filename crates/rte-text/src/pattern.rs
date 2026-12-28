@@ -8,6 +8,11 @@
 //! Como na busca literal, resultados só começam e terminam em fronteiras de
 //! grafema, "palavra inteira" exige que o resultado não esteja colado a
 //! letras, dígitos ou `_`, e resultados vazios (`^`, `a*`) são pulados.
+//!
+//! Limite conhecido: quando o resultado mais à esquerda é recusado por essas
+//! regras, a busca segue a partir do caractere seguinte, sem tentar outro
+//! resultado que comece na mesma posição (`ab|abc` com palavra inteira não
+//! acha `abc`).
 
 use crate::{
     line_ending,
@@ -76,6 +81,11 @@ impl Pattern {
         } else {
             Ok(Self::literal(query, options))
         }
+    }
+
+    /// Texto literal escrito como expressão regular.
+    pub fn escape(text: &str) -> String {
+        regex::escape(text)
     }
 
     pub fn is_empty(&self) -> bool {
