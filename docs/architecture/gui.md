@@ -22,8 +22,11 @@ O que a janela muda:
 ## Fonte e tamanho
 
 A fonte vem de `appearance.font-family`, procurada entre as instaladas,
-depois pelos nomes da fonte oficial (Monaspice Xe Nerd Font Mono) e, sem
-nenhuma delas, a monoespaçada do sistema. A variável `RTE_FONT` aponta um
+depois pelos nomes da fonte oficial (Monaspice Xe Nerd Font Mono), depois a
+monoespaçada padrão do fontconfig (`fc-match monospace`), depois monoespaçadas
+comuns (DejaVu Sans Mono, Liberation Mono...) e, por último, qualquer uma
+que o `fontdb` marque como monoespaçada (essa busca pode cair numa fonte de
+símbolos, por isso fica no fim). A variável `RTE_FONT` aponta um
 arquivo `.ttf` ou `.otf` e tem precedência (sem negrito nem itálico).
 
 A altura da linha, em pixels lógicos, é `font-size` (pontos a 96 ppp) vezes

@@ -33,6 +33,29 @@ const OFFICIAL_NAMES: [&str; 3] = [
     "Monaspice Xe Nerd Font Mono",
 ];
 
+/// Monoespaçadas comuns, tentadas depois da que o fontconfig indicar. A
+/// busca genérica do `fontdb` pode cair numa fonte de símbolos sem métricas de
+/// célula, então ela fica por último.
+const COMMON_MONOSPACE: [&str; 5] = [
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Noto Sans Mono",
+    "Ubuntu Mono",
+    "Cascadia Mono",
+];
+
+/// Família monoespaçada padrão segundo o fontconfig, se ele estiver instalado.
+fn fontconfig_monospace() -> Option<String> {
+    let output = std::process::Command::new("fc-match")
+        .args(["--format", "%{family[0]}", "monospace"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let family = String::from_utf8(output.stdout).ok()?;
+    let family = family.trim();
+    (output.status.success() && !family.is_empty()).then(|| family.to_owned())
+}
+
 /// Há um servidor gráfico para abrir a janela.
 pub fn available() -> bool {
     ["WAYLAND_DISPLAY", "DISPLAY"]
@@ -70,8 +93,11 @@ pub fn font(appearance: &AppearanceSettings) -> io::Result<FontFamily> {
     }
     let fonts = SystemFonts::load();
     let configured = appearance.font_family.as_str();
+    let system = fontconfig_monospace();
     std::iter::once(configured)
         .chain(OFFICIAL_NAMES)
+        .chain(system.as_deref())
+        .chain(COMMON_MONOSPACE)
         .find_map(|name| fonts.family(name))
         .or_else(|| fonts.monospace(configured))
         .ok_or_else(|| {
