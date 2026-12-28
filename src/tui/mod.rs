@@ -419,6 +419,10 @@ impl Viewer {
             palette.set_query(query);
             return;
         }
+        // Explorador sem espaço na tela não fica com o foco (como em `act`).
+        if !self.explorer_fits() && self.explorer_focused() {
+            self.interface.focus_editor();
+        }
         if printable.is_empty() || self.explorer_focused() {
             return;
         }

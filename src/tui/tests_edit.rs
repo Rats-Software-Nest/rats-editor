@@ -363,6 +363,10 @@ fn text_events_keep_case_and_are_not_doubled() {
     key(&mut viewer, Key::Char('e'), ctrl());
     viewer.update(Event::Input(Input::Text("x".into())));
     assert_eq!(text_of(&viewer), "# Projeto\n");
+    // Terminal estreito esconde o explorador: o texto volta para o documento.
+    screen(&viewer, 30, 10);
+    viewer.update(Event::Input(Input::Text("y".into())));
+    assert_eq!(text_of(&viewer), "y# Projeto\n");
 }
 
 #[test]
