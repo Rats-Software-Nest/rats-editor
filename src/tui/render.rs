@@ -4,7 +4,7 @@ use super::{
     HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer,
     dialog::DialogView,
     keys::HINT,
-    mouse::{Hits, TextHit},
+    mouse::{Hits, PaletteHit, TextHit},
     text,
 };
 use crate::highlight::Highlighter;
@@ -554,7 +554,12 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
         let selected = palette.selected().min(results.len() - 1);
         selected.saturating_sub(shown.saturating_sub(1))
     };
-    viewer.hits.borrow_mut().palette = Some((frame, first_row, top));
+    viewer.hits.borrow_mut().palette = Some(PaletteHit {
+        frame,
+        first_row,
+        top,
+        shown: if results.is_empty() { 0 } else { shown },
+    });
     if results.is_empty() {
         let text = if kind.is_supported() {
             "Nenhum resultado."

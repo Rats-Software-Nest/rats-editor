@@ -34,9 +34,20 @@ pub(crate) struct Hits {
     pub explorer: Option<(Rect, usize)>,
     /// Botões do diálogo aberto.
     pub buttons: Vec<Rect>,
-    /// Caixa da paleta aberta, a linha do primeiro resultado mostrado e o
-    /// índice dele.
-    pub palette: Option<(Rect, u16, usize)>,
+    /// Caixa da paleta aberta e os resultados mostrados nela.
+    pub palette: Option<PaletteHit>,
+}
+
+/// Onde a paleta foi desenhada.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PaletteHit {
+    pub frame: Rect,
+    /// Linha do primeiro resultado mostrado.
+    pub first_row: u16,
+    /// Índice do primeiro resultado mostrado.
+    pub top: usize,
+    /// Quantos resultados aparecem.
+    pub shown: usize,
 }
 
 /// Colunas `[início, fim)` de uma aba e o documento dela.
@@ -114,9 +125,12 @@ impl Viewer {
         if self.interface.palette().is_some() {
             // Clicar num resultado o escolhe; fora da paleta, ela fecha.
             match hits.palette {
-                Some((frame, first_row, top)) if inside(frame, column, row) => {
-                    if row >= first_row {
-                        self.pick_palette(top + usize::from(row - first_row));
+                Some(palette) if inside(palette.frame, column, row) => {
+                    // Só linhas com resultado visível escolhem algo.
+                    if let Some(offset) = row.checked_sub(palette.first_row)
+                        && usize::from(offset) < palette.shown
+                    {
+                        self.pick_palette(palette.top + usize::from(offset));
                     }
                 }
                 _ => self.interface.close_palette(),
