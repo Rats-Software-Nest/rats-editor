@@ -287,13 +287,14 @@ paleta continuam valendo.
 
 A varredura (`platform::project_search`) roda numa thread com o crate
 `ignore`: respeita `.gitignore`, `.ignore` e o exclude do Git (mesmo sem
-repositório), pula pastas ocultas, `.git`, `target` e `node_modules`, não
+repositório; ignores de pastas acima da raiz não valem), pula pastas ocultas, `.git`, `target` e `node_modules`, não
 segue links simbólicos e ignora arquivos binários (byte nulo nos primeiros
 8 KiB), maiores que 8 MiB ou que não são UTF-8. Limites: 50 000 arquivos
 lidos e 5 000 linhas com resultado; o painel mostra "(limite)". Os resultados
 chegam por arquivo, aos poucos, a cada tique (500 ms) e a cada tecla. A busca
 usa o mesmo `rte_text::Pattern` da barra (L.2) e lê o disco: alterações não
-salvas de documentos abertos não entram.
+salvas de documentos abertos não entram. Um resultado num arquivo que ainda
+espera confirmação (arquivo grande) abre sem pular para a linha, com um aviso.
 
 Fora desta parte: a paleta ainda não busca conteúdo, e substituir no projeto
 fica para a L.4.

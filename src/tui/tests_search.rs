@@ -157,3 +157,37 @@ fn needs_a_workspace() {
     key(&mut viewer, Key::Char('f'), alt());
     assert!(!viewer.search_focused());
 }
+
+#[test]
+fn ctrl_shift_f_opens_the_panel_from_the_find_bar() {
+    let fixture = Fixture::new();
+    let readme = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&readme, Mode::Development);
+    screen(&viewer, 120, 20);
+    key(&mut viewer, Key::Char('f'), ctrl());
+    assert!(viewer.find.is_some());
+    key(&mut viewer, Key::Char('f'), ctrl_shift());
+    assert!(viewer.search_focused());
+}
+
+#[test]
+fn a_result_that_fails_to_open_selects_nothing() {
+    let fixture = Fixture::new();
+    let readme = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&readme, Mode::Development);
+    screen(&viewer, 120, 20);
+    key(&mut viewer, Key::Char('f'), alt());
+    typed(&mut viewer, "main");
+    key(&mut viewer, Key::Enter, plain());
+    finish(&mut viewer);
+    fs::remove_file(fixture.project.path().join("src/main.rs")).unwrap();
+    key(&mut viewer, Key::Down, plain());
+    key(&mut viewer, Key::Enter, plain());
+    // O arquivo apagado não abre com texto; o README não ganha seleção.
+    let readme_id = viewer.app.state.find_path(&readme).unwrap();
+    assert_eq!(
+        viewer.texts.get(readme_id).unwrap().editor.selected_text(),
+        ""
+    );
+    assert!(viewer.message.is_some());
+}

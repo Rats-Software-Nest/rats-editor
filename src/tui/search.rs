@@ -251,10 +251,17 @@ impl Viewer {
             return;
         };
         let path: PathBuf = root.join(&matches.path);
-        self.open_file(path);
-        let Some(id) = self.app.state.active() else {
+        let Some(id) = self.open_file(path) else {
             return;
         };
+        if self.texts.get(id).is_none() {
+            // Arquivo grande esperando confirmação, ou ainda carregando.
+            self.message = Some(format!(
+                "O arquivo ainda não foi carregado: depois, vá à linha {} com Ctrl+G.",
+                line + 1
+            ));
+            return;
+        }
         let _ = self.texts.edit(&mut self.app.state, id, |editor| {
             let buffer = editor.buffer();
             if line >= buffer.len_lines() {

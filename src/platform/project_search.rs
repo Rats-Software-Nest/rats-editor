@@ -170,7 +170,9 @@ pub fn search(
     let mut results = 0;
     let walker = ignore::WalkBuilder::new(root)
         .hidden(true)
-        .parents(true)
+        // Ignores de pastas acima da raiz não valem: o projeto pode não fazer
+        // parte do repositório delas.
+        .parents(false)
         .git_ignore(true)
         .git_exclude(true)
         .git_global(false)

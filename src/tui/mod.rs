@@ -504,7 +504,9 @@ impl Viewer {
                 }
                 Err(error) => self.message = Some(self.describe(&error)),
             },
-            PaletteAction::Open(path) => self.open_file(path),
+            PaletteAction::Open(path) => {
+                self.open_file(path);
+            }
             PaletteAction::GoToLine { line, column } => self.go_to(line, column),
             PaletteAction::SwitchKind(_) => {}
         }
@@ -533,14 +535,20 @@ impl Viewer {
     }
 
     /// Abre um arquivo (do explorador ou da paleta) e leva o foco ao texto.
-    fn open_file(&mut self, path: PathBuf) {
+    /// Abre (ou ativa) o arquivo; devolve o documento, ou `None` com o erro
+    /// na linha de avisos.
+    fn open_file(&mut self, path: PathBuf) -> Option<DocumentId> {
         match self.app.state.open_path(path) {
             Ok(id) => {
                 self.load_pending();
                 self.interface.focus_editor();
                 self.follow_cursor(id);
+                Some(id)
             }
-            Err(error) => self.message = Some(self.describe(&error)),
+            Err(error) => {
+                self.message = Some(self.describe(&error));
+                None
+            }
         }
     }
 

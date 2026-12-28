@@ -280,7 +280,7 @@ impl Viewer {
             return match chord.key {
                 Key::Escape | Key::Delete | Key::Tab => plain,
                 Key::Char('c' | 'w' | 'r' | 'a') => m.alt && !m.control,
-                Key::Char('f' | 'h') => m.control && !m.alt,
+                Key::Char('f' | 'h') => m.control && !m.alt && !m.shift,
                 _ => false,
             };
         }
@@ -343,8 +343,9 @@ impl Viewer {
             }
             Key::Char('a') if m.alt && !m.control => self.replace_with(true),
             // Ctrl+F e Ctrl+H com a barra aberta pegam a seleção de novo.
-            Key::Char('f') if m.control && !m.alt => self.open_find(),
-            Key::Char('h') if m.control && !m.alt => self.open_replace(),
+            // Ctrl+Shift+F segue para o mapa normal (busca no projeto).
+            Key::Char('f') if m.control && !m.alt && !m.shift => self.open_find(),
+            Key::Char('h') if m.control && !m.alt && !m.shift => self.open_replace(),
             // Teclas que editariam o documento ficam na barra.
             Key::Delete if plain => {}
             _ => return false,
