@@ -328,7 +328,7 @@ impl Viewer {
             palette.set_query(query);
             return;
         }
-        if self.find.is_some() {
+        if self.find_active() {
             return self.find_text(&text);
         }
         if self.explorer_focused() {

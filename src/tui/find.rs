@@ -28,6 +28,10 @@ pub(crate) const COUNT_TICK_BUDGET: Duration = Duration::from_millis(100);
 /// Para de contar depois deste número de resultados.
 pub(crate) const COUNT_LIMIT: usize = 100_000;
 
+/// Tamanho de cada pedaço da contagem: o prazo é conferido entre pedaços,
+/// mesmo quando não há resultado.
+const COUNT_CHUNK: usize = 256 * 1024;
+
 /// Barra de busca aberta.
 #[derive(Debug, Clone)]
 pub(crate) struct FindBar {
@@ -46,6 +50,9 @@ pub(crate) struct Count {
     pub(crate) matches: Vec<Range<usize>>,
     /// Onde a contagem continua; `None` quando terminou.
     next: Option<usize>,
+    /// Cópia do texto enquanto a contagem não termina, para não copiar o
+    /// documento a cada desenho.
+    text: Option<std::rc::Rc<str>>,
 }
 
 impl Count {
@@ -105,6 +112,12 @@ impl Viewer {
         });
     }
 
+    /// A barra recebe teclas e texto: está aberta e o foco está no texto
+    /// (com o explorador em foco, as teclas vão para ele).
+    pub(super) fn find_active(&self) -> bool {
+        self.find.is_some() && !self.explorer_focused()
+    }
+
     /// Fecha a barra e mantém a seleção.
     pub(super) fn close_find(&mut self) {
         if let Some(bar) = self.find.take() {
@@ -117,8 +130,19 @@ impl Viewer {
 
     /// Tecla com a barra aberta. Devolve `false` para as teclas que seguem
     /// para o mapa normal (movimentos, salvar, paleta...).
-    pub(super) fn find_key(&mut self, chord: Chord) -> bool {
+    pub(super) fn find_key(&mut self, chord: Chord, repeat: bool) -> bool {
         let m = chord.modifiers;
+        // Tecla segurada repete só apagar e andar pelos resultados; os
+        // atalhos da barra valem no toque.
+        if repeat && !matches!(chord.key, Key::Backspace | Key::Enter | Key::Function(3)) {
+            let bar_shortcut = match chord.key {
+                Key::Escape | Key::Delete | Key::Tab => !m.control && !m.alt,
+                Key::Char('c' | 'w') => m.alt && !m.control,
+                Key::Char('f') => m.control && !m.alt,
+                _ => false,
+            };
+            return bar_shortcut;
+        }
         match chord.key {
             Key::Escape if !m.control && !m.alt => {
                 self.swallow_repeat = true;
@@ -153,7 +177,7 @@ impl Viewer {
             // Ctrl+F com a barra aberta pega a seleção atual de novo.
             Key::Char('f') if m.control && !m.alt => self.open_find(),
             // Teclas que editariam o documento ficam na barra.
-            Key::Delete | Key::Tab => {}
+            Key::Delete | Key::Tab if !m.control && !m.alt => {}
             _ => return false,
         }
         true
@@ -278,31 +302,50 @@ impl Viewer {
                 key: key.clone(),
                 matches: Vec::new(),
                 next: Some(0),
+                text: None,
             });
         }
         let count = slot.as_mut()?;
         if let Some(mut from) = count.next {
-            let text = editor.text();
+            let text = count
+                .text
+                .get_or_insert_with(|| editor.text().into())
+                .clone();
             let deadline = Instant::now() + budget;
             count.next = loop {
-                match search::find_from(&text, &key.2, from, key.3) {
+                if from > text.len() {
+                    break None;
+                }
+                let mut end = (from + COUNT_CHUNK).min(text.len() + 1);
+                while end <= text.len() && !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                match search::find_between(&text, &key.2, from..end, key.3) {
                     Some(found) => {
                         // Resultado vazio não acontece (consulta não vazia),
                         // mas avançar ao menos um byte evita laço infinito.
                         from = found.end.max(found.start + 1);
                         count.matches.push(found);
+                        if count.matches.len() >= COUNT_LIMIT {
+                            break None;
+                        }
+                        if count.matches.len() % 64 != 0 {
+                            continue;
+                        }
                     }
-                    None => break None,
+                    None => from = end,
                 }
-                if count.matches.len() >= COUNT_LIMIT {
-                    break None;
-                }
-                if count.matches.len() % 64 == 0 && Instant::now() >= deadline {
+                if Instant::now() >= deadline {
                     break Some(from);
                 }
             };
+            if count.next.is_none() {
+                count.text = None;
+            }
         }
-        Some(count.clone())
+        let mut result = count.clone();
+        result.text = None;
+        Some(result)
     }
 }
 

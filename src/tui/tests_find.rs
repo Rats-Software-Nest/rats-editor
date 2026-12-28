@@ -196,3 +196,77 @@ fn counts_large_files_in_steps() {
     let count = viewer.find_count(id, Duration::ZERO).unwrap();
     assert_eq!(count.matches.len(), find::COUNT_LIMIT, "para no limite");
 }
+
+#[test]
+fn navigation_and_explorer_work_with_the_bar_open() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&sample(&fixture), Mode::Development);
+    screen(&viewer, 100, 10);
+    let first = viewer.app.state.active().unwrap();
+    key(&mut viewer, Key::Char('n'), ctrl());
+    key(&mut viewer, Key::Char('f'), ctrl());
+    // Ctrl+Tab troca de documento com a barra aberta.
+    key(&mut viewer, Key::Tab, ctrl());
+    assert_eq!(viewer.app.state.active(), Some(first));
+    // Com o explorador em foco, Enter e texto vão para ele, não para a barra.
+    key(&mut viewer, Key::Char('e'), ctrl());
+    typed(&mut viewer, "zz");
+    assert_eq!(viewer.find.as_ref().unwrap().query, "");
+    key(&mut viewer, Key::Char('e'), ctrl());
+    typed(&mut viewer, "gato");
+    assert_eq!(viewer.find.as_ref().unwrap().query, "gato");
+}
+
+#[test]
+fn held_shortcuts_fire_once() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(&sample(&fixture), Mode::Minimal);
+    key(&mut viewer, Key::Char('f'), ctrl());
+    typed(&mut viewer, "gato");
+    key(&mut viewer, Key::Char('c'), alt());
+    for _ in 0..3 {
+        viewer.update(Event::Input(Input::Key(
+            rats_input::Chord {
+                key: Key::Char('c'),
+                modifiers: alt(),
+            },
+            KeyState::Repeat,
+        )));
+    }
+    assert!(viewer.find.as_ref().unwrap().options.case_sensitive);
+    // Enter segurado continua andando pelos resultados.
+    viewer.update(Event::Input(Input::Key(
+        rats_input::Chord {
+            key: Key::Enter,
+            modifiers: plain(),
+        },
+        KeyState::Repeat,
+    )));
+    assert_eq!(selection(&viewer), 10..14);
+}
+
+#[test]
+fn counting_without_matches_respects_the_budget() {
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join("grande.txt");
+    fs::write(&path, "abc ".repeat(1_000_000)).unwrap();
+    let mut viewer = fixture.viewer(&path, Mode::Minimal);
+    key(&mut viewer, Key::Char('f'), ctrl());
+    typed(&mut viewer, "zz");
+    let id = viewer.app.state.active().unwrap();
+    viewer.find.as_ref().unwrap().count.replace(None);
+    let count = viewer.find_count(id, Duration::ZERO).unwrap();
+    assert!(!count.complete(), "um pedaço por chamada sem prazo");
+    let mut rounds = 1;
+    while !viewer.find_count(id, Duration::ZERO).unwrap().complete() {
+        rounds += 1;
+    }
+    assert!(rounds > 10, "{rounds}");
+    assert!(
+        viewer
+            .find_count(id, Duration::ZERO)
+            .unwrap()
+            .matches
+            .is_empty()
+    );
+}

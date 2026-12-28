@@ -218,8 +218,11 @@ continuam valendo. Com a barra fechada, F3 e Shift+F3 repetem a última busca.
 
 A barra mostra "3 de 12" quando a seleção é um resultado, "12 resultados"
 quando não é, e "Nenhum resultado". A contagem percorre o texto inteiro com
-prazo de 10 ms por desenho e 100 ms por tique, como o realce, e aparece como
-"12+" até terminar; ela para em 100 000 resultados. O destaque (fundo e
+prazo de 10 ms por desenho e 100 ms por tique, como o realce, em pedaços de
+256 KiB (o prazo vale mesmo sem resultados), e aparece como "12+" até
+terminar; ela para em 100 000 resultados. Limite conhecido: cada letra da busca
+incremental e cada F3 copiam o texto no `rte-text` (cerca de 0,3 s num arquivo
+de 50 MB). O destaque (fundo e
 sublinhado) procura só nas linhas visíveis. A busca é literal e respeita
 fronteiras de grafema, pelo motor `rte-text`; expressões regulares chegam na
 L.2.
