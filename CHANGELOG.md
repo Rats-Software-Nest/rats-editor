@@ -40,6 +40,9 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Texto digitado pelo `Event::Text` do `rats-terminal` v0.2.0: Caps Lock,
+  acentos compostos e IME entram com a caixa original, sem duplicar a tecla.
+  A cópia para o sistema passa pelo pedido de clipboard do host.
 - Frente K (parte 6): mouse e área de transferência. Clicar posiciona o
   cursor, arrastar e Shift+clique selecionam, abas, explorador e botões dos
   diálogos respondem ao clique. Ctrl+C, Ctrl+X e Ctrl+V com registro do editor

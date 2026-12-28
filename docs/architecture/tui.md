@@ -70,11 +70,15 @@ apagar, Enter e movimentos.
 
 ## Digitação
 
-O `rats-terminal` entrega letras ASCII em minúsculas, com o Shift à parte; o
-`rte` refaz a maiúscula (`keys::typed`). Caracteres fora do ASCII (`ç`, `é`)
-chegam como digitados. Limite conhecido: Caps Lock sem Shift digita
-minúsculas. O `Event::Text` que resolve isso já existe na `develop` do
-`rats-terminal` (ee80fd5) e entra quando ele for promovido à `main`.
+O `rats-terminal` v0.2.0 entrega cada caractere digitado em dois eventos: a
+tecla (`Event::Key`, letras ASCII em minúsculas, com o Shift à parte), usada só
+para atalhos, e depois o texto (`Event::Text`, com a caixa original). O `rte`
+insere texto só a partir do `Event::Text` (`Viewer::typed_text`), então Caps
+Lock, acentos compostos e caracteres fora do ASCII entram como digitados, sem
+duplicar. Combinações com Ctrl, Alt ou Super geram só a tecla; a exceção é o
+AltGr no Windows, que chega como Ctrl+Alt e o host já converte em texto. O texto vai para
+o campo do diálogo aberto, para a consulta da paleta ou para o documento; com o
+explorador em foco, é ignorado.
 
 ## Mouse (K.10)
 
@@ -95,10 +99,11 @@ O desenho guarda a geometria clicável do último quadro (`mouse::Hits`):
 ## Área de transferência (K.11)
 
 Ctrl+C copia a seleção (sem seleção, só avisa) para um registro do editor e
-envia o texto ao terminal pela sequência OSC 52, que muitos terminais repassam
-à área de transferência do sistema. Seleções acima de 74 000 bytes ficam só no
-registro, porque terminais e multiplexadores costumam recusar sequências
-maiores. Ctrl+X copia e apaga; Ctrl+V cola o registro do editor. Colar do
+pede ao host a cópia para o sistema (`View::take_clipboard_request`). O
+`rats-terminal` a envia pela sequência OSC 52, que muitos terminais repassam à
+área de transferência; uma recusa do terminal volta como `ClipboardError` e
+vira aviso. Seleções acima de 74 000 bytes ficam só no registro, porque
+terminais e multiplexadores costumam recusar sequências maiores. Ctrl+X copia e apaga; Ctrl+V cola o registro do editor. Colar do
 sistema usa o colar do próprio terminal (em geral Ctrl+Shift+V), que chega como
 `Paste` com o texto inteiro: no documento entra como um passo próprio de
 desfazer (`TextEditor::paste`, que nunca se junta à digitação), com os fins de

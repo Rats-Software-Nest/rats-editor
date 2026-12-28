@@ -69,8 +69,7 @@ pub fn available() -> bool {
 }
 
 /// Conduz o visualizador até o usuário sair.
-pub fn run(mut viewer: Viewer) -> io::Result<()> {
-    viewer.osc52 = true;
+pub fn run(viewer: Viewer) -> io::Result<()> {
     let capacity = NonZeroUsize::new(16).expect("capacidade positiva");
     let (runtime, _sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
     rats_terminal::run(runtime)
@@ -101,8 +100,8 @@ pub struct Viewer {
     dragging: Option<(DocumentId, usize)>,
     /// Último texto copiado no editor (K.11).
     pub(crate) clipboard: Option<String>,
-    /// Envia o texto copiado ao terminal por OSC 52 (desligado nos testes).
-    osc52: bool,
+    /// Cópia pedida ao host (OSC 52 no terminal), entregue pela `View`.
+    clipboard_request: Option<rats_runtime::Clipboard>,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -162,7 +161,7 @@ impl Viewer {
             hits: Default::default(),
             dragging: None,
             clipboard: None,
-            osc52: false,
+            clipboard_request: None,
             swallow_repeat: false,
             project_files: Vec::new(),
             highlights: std::cell::RefCell::new(HashMap::new()),
@@ -255,6 +254,20 @@ impl Viewer {
             }
             Input::Paste(text) => {
                 self.paste(text);
+                Update::Draw
+            }
+            Input::Text(text) => {
+                // Sem filtro de repetição: só Enter, Esc e cliques ligam
+                // `swallow_repeat`, e eles não geram texto; texto de IME ou
+                // de tecla morta pode chegar sem tecla antes.
+                self.typed_text(&text);
+                Update::Draw
+            }
+            Input::ClipboardError(error) => {
+                self.message = Some(format!(
+                    "O terminal recusou a cópia ({}). O texto continua no editor para Ctrl+V.",
+                    text::sanitize(&error)
+                ));
                 Update::Draw
             }
             Input::Focus(true) => {
@@ -388,15 +401,42 @@ impl Viewer {
                     self.accept_palette(action);
                 }
             }
-            _ => {
-                if let Some(ch) = keys::typed(chord)
-                    && !ch.is_control()
-                {
-                    let query = format!("{}{ch}", palette.query());
-                    palette.set_query(query);
-                }
-            }
+            // Texto digitado chega depois, como `Event::Text`.
+            _ => {}
         }
+    }
+
+    /// Texto digitado (`Event::Text`, com a caixa original): vai para o campo
+    /// do diálogo, a consulta da paleta ou o documento ativo. Com o
+    /// explorador em foco, não faz nada.
+    fn typed_text(&mut self, text: &str) {
+        self.message = None;
+        if self.dialog.is_some() {
+            return self.dialog_text(text);
+        }
+        let printable: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if let Some(palette) = self.interface.palette_mut() {
+            let query = format!("{}{printable}", palette.query());
+            palette.set_query(query);
+            return;
+        }
+        // Explorador sem espaço na tela não fica com o foco (como em `act`).
+        if !self.explorer_fits() && self.explorer_focused() {
+            self.interface.focus_editor();
+        }
+        if printable.is_empty() || self.explorer_focused() {
+            return;
+        }
+        let Some(id) = self.app.state.active() else {
+            return;
+        };
+        let result = self
+            .texts
+            .edit(&mut self.app.state, id, |editor| editor.insert(&printable));
+        if let Err(error) = result {
+            self.message = Some(self.describe(&error));
+        }
+        self.follow_cursor(id);
     }
 
     /// Escolhe e executa o resultado `index` da paleta (clique, K.10).
@@ -981,6 +1021,10 @@ impl CoreApplication for Viewer {
 impl View<()> for Viewer {
     fn draw(&self, frame: &mut ratatui::Frame<'_>) {
         render::draw(self, frame);
+    }
+
+    fn take_clipboard_request(&mut self) -> Option<rats_runtime::Clipboard> {
+        self.clipboard_request.take()
     }
 
     fn shutdown(&mut self) {

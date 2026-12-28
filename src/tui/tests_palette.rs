@@ -7,9 +7,7 @@ use rte_core::modes::Mode;
 use std::fs;
 
 fn type_query(viewer: &mut Viewer, text: &str) {
-    for ch in text.chars() {
-        key(viewer, Key::Char(ch), Modifiers::default());
-    }
+    super::tests::typed(viewer, text);
 }
 
 #[test]
@@ -46,7 +44,7 @@ fn runs_commands() {
     key(&mut viewer, Key::Function(1), Modifiers::default());
     type_query(&mut viewer, "novo documento");
     key(&mut viewer, Key::Enter, Modifiers::default());
-    key(&mut viewer, Key::Char('x'), Modifiers::default());
+    type_query(&mut viewer, "x");
     let id = viewer.app.state.active().unwrap();
     assert_eq!(viewer.texts.get(id).unwrap().editor.text(), "x");
 }
@@ -150,7 +148,7 @@ fn the_selection_stays_visible_on_short_terminals() {
 fn quitting_from_the_palette_can_be_confirmed_there() {
     let fixture = Fixture::new();
     let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
-    key(&mut viewer, Key::Char('x'), Modifiers::default());
+    type_query(&mut viewer, "x");
     key(&mut viewer, Key::Function(1), Modifiers::default());
     type_query(&mut viewer, "app.quit");
     key(&mut viewer, Key::Enter, Modifiers::default());
