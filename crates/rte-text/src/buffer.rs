@@ -6,7 +6,7 @@ use crate::{
     storage::{RopeStorage, TextStorage},
     unicode::{self, grapheme_width},
 };
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Posição visível ao usuário: linha e coluna, ambas a partir de zero.
@@ -35,7 +35,13 @@ pub struct Buffer<S: TextStorage = RopeStorage> {
     line_ending: LineEnding,
     mixed_line_endings: bool,
     revision: u64,
+    /// Revisão e primeiro byte de cada alteração recente, para quem guarda
+    /// trabalho derivado do texto (realce) saber até onde ele continua válido.
+    changes: VecDeque<(u64, usize)>,
 }
+
+/// Alterações recentes lembradas por [`Buffer::first_change_since`].
+pub const CHANGE_LOG: usize = 256;
 
 impl<S: TextStorage> Buffer<S> {
     /// Buffer vazio com o fim de linha dado, usado em documentos novos.
@@ -45,6 +51,7 @@ impl<S: TextStorage> Buffer<S> {
             line_ending,
             mixed_line_endings: false,
             revision: 0,
+            changes: VecDeque::new(),
         }
     }
 
@@ -60,6 +67,7 @@ impl<S: TextStorage> Buffer<S> {
             line_ending: detected.line_ending,
             mixed_line_endings: detected.mixed,
             revision: 0,
+            changes: VecDeque::new(),
         }
     }
 
@@ -74,6 +82,8 @@ impl<S: TextStorage> Buffer<S> {
             self.line_ending = line_ending;
             self.mixed_line_endings = false;
             self.revision += 1;
+            // O conteúdo não muda: nenhum byte do texto foi alterado.
+            self.log_change(usize::MAX);
         }
     }
 
@@ -209,12 +219,62 @@ impl<S: TextStorage> Buffer<S> {
             self.text.insert(change.start, &change.inserted);
         }
         self.revision += 1;
+        self.log_change(change.start);
+    }
+
+    fn log_change(&mut self, start: usize) {
+        if self.changes.len() == CHANGE_LOG {
+            self.changes.pop_front();
+        }
+        self.changes.push_back((self.revision, start));
+    }
+
+    /// Menor byte alterado depois da revisão `revision`: todo o texto antes
+    /// dele continua igual. `Some(None)` quando nada mudou; `None` quando não
+    /// dá para saber (revisão de outro buffer ou mais antiga que o registro).
+    pub fn first_change_since(&self, revision: u64) -> Option<Option<usize>> {
+        if revision == self.revision {
+            return Some(None);
+        }
+        if revision > self.revision {
+            return None;
+        }
+        let oldest = self.changes.front().map_or(u64::MAX, |(rev, _)| *rev);
+        if oldest > revision + 1 {
+            return None;
+        }
+        Some(
+            self.changes
+                .iter()
+                .filter(|(rev, _)| *rev > revision)
+                .map(|(_, start)| *start)
+                .min(),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembers_the_first_changed_byte() {
+        let mut buffer: Buffer = Buffer::from_text("abc\ndef\n", LineEnding::Lf);
+        let start = buffer.revision();
+        assert_eq!(buffer.first_change_since(start), Some(None));
+        buffer.apply(&Change::insert(5, "x"));
+        buffer.apply(&Change::insert(1, "y"));
+        assert_eq!(buffer.first_change_since(start), Some(Some(1)));
+        assert_eq!(buffer.first_change_since(start + 1), Some(Some(1)));
+        buffer.set_line_ending(LineEnding::CrLf);
+        assert_eq!(buffer.first_change_since(start + 2), Some(Some(usize::MAX)));
+        // Revisões de outro buffer ou fora do registro: não dá para saber.
+        assert_eq!(buffer.first_change_since(start + 10), None);
+        for _ in 0..CHANGE_LOG {
+            buffer.apply(&Change::insert(0, "z"));
+        }
+        assert_eq!(buffer.first_change_since(start), None);
+    }
 
     type B = Buffer;
 

@@ -71,6 +71,13 @@ impl Fixture {
     }
 }
 
+/// Buffer de células do desenho, para conferir cores.
+pub(super) fn screen_buffer(viewer: &Viewer, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| viewer.draw(frame)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
 pub(super) fn screen(
     viewer: &Viewer,
     width: u16,

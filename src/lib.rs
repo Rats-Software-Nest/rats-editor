@@ -7,5 +7,6 @@
 #![forbid(unsafe_code)]
 
 pub mod documents;
+pub mod highlight;
 pub mod platform;
 pub mod tui;
