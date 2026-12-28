@@ -22,7 +22,7 @@ pub use error::UiError;
 pub use explorer::{Entry, EntryKind, Explorer, Row};
 pub use groups::{EditorGroups, Group, GroupId, Orientation, Synced};
 pub use notifications::{Level, NOTIFICATION_LIMIT, Notification, NotificationId, Notifications};
-pub use palette::{Palette, PaletteAction, PaletteItem, PaletteKind, fuzzy_score};
+pub use palette::{Palette, PaletteAction, PaletteItem, PaletteKind, ProjectFiles, fuzzy_score};
 pub use panels::{Dock, PanelId, PanelInfo, PanelSelection};
 pub use status::{Alignment, StatusItem, status_items};
 

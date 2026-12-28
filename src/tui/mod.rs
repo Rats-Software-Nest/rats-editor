@@ -17,7 +17,7 @@ use crate::{
         external::ExternalChecks,
         session_file::{save_recent, save_session},
         startup::{self, Opened},
-        workspace::list_children,
+        workspace::{ListLimits, list_children, search_files},
     },
 };
 use keys::{Action, Edit, Motion};
@@ -31,10 +31,14 @@ use rte_core::{
         Application, ConfirmationToken, Decision, DocumentId, ExternalResolution, IDENTITY,
         Lifecycle, LoadState, Request, SaveFailure, SaveOutcome, SessionSnapshot, StateError,
     },
-    commands::{CommandRegistry, Invocation, Outcome, ids},
+    commands::{CommandId, CommandRegistry, Invocation, Outcome, ids},
     security::{AccessDecision, AccessPolicy},
-    ui::{Explorer, Focus, Interface, Level, NotificationId, PanelId},
+    ui::{
+        Explorer, Focus, Interface, Level, NotificationId, PaletteAction, PaletteItem, PanelId,
+        ProjectFiles,
+    },
 };
+use rte_text::{Position, Selection};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -43,6 +47,12 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+
+/// Idade máxima da listagem de arquivos do workspace usada pela paleta.
+const PROJECT_REFRESH: Duration = Duration::from_secs(30);
+
+/// Itens visíveis da paleta de uma vez.
+pub(crate) const PALETTE_ROWS: usize = 12;
 
 /// Tempo que um aviso que não é erro fica na linha de avisos.
 const NOTICE_DURATION: Duration = Duration::from_secs(5);
@@ -96,6 +106,13 @@ pub struct Viewer {
     viewport: Cell<(usize, usize)>,
     pending: Option<Pending>,
     pub(crate) prompt: Option<Prompt>,
+    /// Arquivos do workspace (relativos à raiz) para a paleta, e quando foram
+    /// listados: a listagem é refeita só depois de [`PROJECT_REFRESH`].
+    project_files: Vec<PathBuf>,
+    project_listed: Option<Instant>,
+    /// Resultados da última consulta da paleta, para não refazer a busca a
+    /// cada desenho e tecla.
+    palette_cache: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<PaletteItem>>)>>,
     /// Ignora a repetição da tecla que fechou a pergunta, para Enter segurado
     /// não virar novas linhas no documento.
     swallow_repeat: bool,
@@ -144,6 +161,9 @@ impl Viewer {
             pending: None,
             prompt: None,
             swallow_repeat: false,
+            project_files: Vec::new(),
+            project_listed: None,
+            palette_cache: std::cell::RefCell::new(None),
             message: None,
             closing: None,
             entries: Vec::new(),
@@ -200,7 +220,9 @@ impl Viewer {
                 } else if self.swallow_repeat {
                     return Update::Idle;
                 }
-                if self.prompt.is_some() {
+                if self.interface.palette().is_some() {
+                    self.palette_key(chord);
+                } else if self.prompt.is_some() {
                     self.prompt_key(chord);
                 } else if let Some(action) = keys::classic(chord) {
                     self.act(action, state == KeyState::Repeat);
@@ -232,7 +254,11 @@ impl Viewer {
         // A confirmação vale só para a ação seguinte: repetir a ação que a pediu
         // (num novo toque, nunca por tecla segurada) descarta; qualquer outra a
         // cancela, para o aviso nunca sumir com o descarte ainda armado.
-        if let Some(pending) = self.pending.take() {
+        // Abrir a paleta mantém o pedido: o comando pode ser escolhido de novo.
+        if let Some(pending) = self
+            .pending
+            .take_if(|_| !matches!(action, Action::Palette(_)))
+        {
             if pending.trigger == action && !repeat {
                 self.confirm_discard(pending.token);
                 return;
@@ -273,7 +299,184 @@ impl Viewer {
             Action::NewDocument => self.new_document(),
             Action::Reload => self.resolve_external(ExternalResolution::Reload),
             Action::KeepMine => self.resolve_external(ExternalResolution::KeepMine),
+            Action::Palette(query) => self.open_palette(query),
         }
+    }
+
+    // --- Paleta (K.06) ---
+
+    /// Abre a paleta e relista os arquivos do workspace para a busca.
+    fn open_palette(&mut self, query: &str) {
+        let stale = self
+            .project_listed
+            .is_none_or(|listed| listed.elapsed() >= PROJECT_REFRESH);
+        if stale && let Some(root) = &self.root {
+            self.project_files = search_files(root, ListLimits::default());
+            self.project_listed = Some(Instant::now());
+        }
+        self.palette_cache.replace(None);
+        self.interface.open_palette(query);
+    }
+
+    fn project(&self) -> Option<ProjectFiles<'_>> {
+        self.root.as_deref().map(|root| ProjectFiles {
+            root,
+            files: &self.project_files,
+        })
+    }
+
+    /// Resultados da paleta aberta.
+    pub(crate) fn palette_results(&self) -> std::rc::Rc<Vec<PaletteItem>> {
+        let Some(palette) = self.interface.palette() else {
+            return Default::default();
+        };
+        if let Some((query, results)) = &*self.palette_cache.borrow()
+            && query == palette.query()
+        {
+            return results.clone();
+        }
+        let results =
+            std::rc::Rc::new(palette.results_with(&self.app.state, &self.commands, self.project()));
+        self.palette_cache
+            .replace(Some((palette.query().to_owned(), results.clone())));
+        results
+    }
+
+    /// Tecla com a paleta aberta.
+    fn palette_key(&mut self, chord: rats_input::Chord) {
+        use rats_input::Key;
+        self.message = None;
+        let count = self.palette_results().len();
+        let Some(palette) = self.interface.palette_mut() else {
+            return;
+        };
+        match chord.key {
+            Key::Escape => {
+                self.interface.close_palette();
+                self.swallow_repeat = true;
+            }
+            Key::Up => palette.move_selection(-1, count),
+            Key::Down => palette.move_selection(1, count),
+            Key::PageUp | Key::PageDown if count > 0 => {
+                // Paginar para nas pontas em vez de dar a volta.
+                let current = palette.selected().min(count - 1);
+                let target = if chord.key == Key::PageUp {
+                    current.saturating_sub(PALETTE_ROWS)
+                } else {
+                    (current + PALETTE_ROWS).min(count - 1)
+                };
+                palette.move_selection(target as isize - current as isize, count);
+            }
+            Key::Backspace => {
+                let mut query = palette.query().to_owned();
+                query.pop();
+                palette.set_query(query);
+            }
+            Key::Enter => {
+                self.swallow_repeat = true;
+                let action = self.interface.palette().and_then(|palette| {
+                    let results = self.palette_results();
+                    let index = palette.selected().min(results.len().checked_sub(1)?);
+                    results.get(index).map(|item| item.action.clone())
+                });
+                if let Some(action) = action {
+                    self.accept_palette(action);
+                }
+            }
+            _ => {
+                if let Some(ch) = keys::typed(chord)
+                    && !ch.is_control()
+                {
+                    let query = format!("{}{ch}", palette.query());
+                    palette.set_query(query);
+                }
+            }
+        }
+    }
+
+    /// Executa o item escolhido na paleta.
+    fn accept_palette(&mut self, action: PaletteAction) {
+        if let PaletteAction::SwitchKind(kind) = action {
+            let prefix = kind.prefix().map(String::from).unwrap_or_default();
+            if let Some(palette) = self.interface.palette_mut() {
+                palette.set_query(prefix);
+            }
+            return;
+        }
+        self.interface.close_palette();
+        match action {
+            PaletteAction::Command(id) => self.palette_command(id),
+            PaletteAction::Document(id) => match self.app.state.activate(id) {
+                Ok(()) => {
+                    self.interface.focus_editor();
+                    self.follow_cursor(id);
+                }
+                Err(error) => self.message = Some(self.describe(&error)),
+            },
+            PaletteAction::Open(path) => self.open_file(path),
+            PaletteAction::GoToLine { line, column } => self.go_to(line, column),
+            PaletteAction::SwitchKind(_) => {}
+        }
+    }
+
+    /// Comandos da paleta. Os que mexem no texto passam pelos mesmos caminhos
+    /// dos atalhos; os que pedem argumentos ainda não têm onde recebê-los.
+    fn palette_command(&mut self, id: CommandId) {
+        let Some(spec) = self.commands.get(id) else {
+            return;
+        };
+        if spec.arguments.iter().any(|argument| argument.required) {
+            self.message = Some(format!(
+                "\"{}\" precisa de argumentos, que a paleta ainda não pede.",
+                spec.name
+            ));
+            return;
+        }
+        // Escolher de novo o comando que pediu a confirmação descarta, como
+        // repetir o atalho; qualquer outro comando a cancela.
+        let invocation = Invocation::new(id);
+        if let Some(pending) = self.pending.take() {
+            if pending.trigger == Action::Command(invocation.clone()) {
+                self.confirm_discard(pending.token);
+                return;
+            }
+            let _ = self.app.state.confirm(pending.token, Decision::Cancel);
+        }
+        match id {
+            ids::NEW_DOCUMENT => self.new_document(),
+            ids::RELOAD_EXTERNAL => self.resolve_external(ExternalResolution::Reload),
+            ids::KEEP_LOCAL => self.resolve_external(ExternalResolution::KeepMine),
+            _ => self.command(invocation),
+        }
+    }
+
+    /// Abre um arquivo (do explorador ou da paleta) e leva o foco ao texto.
+    fn open_file(&mut self, path: PathBuf) {
+        match self.app.state.open_path(path) {
+            Ok(id) => {
+                self.load_pending();
+                self.interface.focus_editor();
+                self.follow_cursor(id);
+            }
+            Err(error) => self.message = Some(self.describe(&error)),
+        }
+    }
+
+    /// Leva o cursor à linha e coluna (contadas a partir de 1).
+    fn go_to(&mut self, line: u32, column: Option<u32>) {
+        let Some(id) = self.app.state.active() else {
+            return;
+        };
+        let position = Position::new(
+            line.saturating_sub(1) as usize,
+            column.map_or(0, |column| column.saturating_sub(1) as usize),
+        );
+        let _ = self.texts.edit(&mut self.app.state, id, |editor| {
+            let byte = editor.buffer().byte_of(position);
+            editor.set_selection(Selection::cursor(byte));
+        });
+        self.interface.focus_editor();
+        self.follow_cursor(id);
     }
 
     fn explorer_focused(&self) -> bool {
@@ -562,7 +765,7 @@ impl Viewer {
             Ok(executed) => match executed.outcome {
                 Outcome::NeedsConfirmation(confirmation) => {
                     self.message = Some(format!(
-                        "{} documento(s) com alterações não salvas. Repita o atalho para descartar ou Esc para cancelar.",
+                        "{} documento(s) com alterações não salvas. Repita o atalho (ou o comando) para descartar, Esc cancela.",
                         confirmation.affected.len()
                     ));
                     self.pending = Some(Pending {
@@ -708,13 +911,7 @@ impl Viewer {
             }
             return;
         }
-        match self.app.state.open_path(path) {
-            Ok(_) => {
-                self.load_pending();
-                self.interface.focus_editor();
-            }
-            Err(error) => self.message = Some(error.to_string()),
-        }
+        self.open_file(path);
     }
 
     /// Lê (ou relê) os filhos de uma pasta do explorador. Devolve `false` se
@@ -858,3 +1055,5 @@ impl View<()> for Viewer {
 mod tests;
 #[cfg(test)]
 mod tests_edit;
+#[cfg(test)]
+mod tests_palette;

@@ -53,6 +53,9 @@ pub enum Action {
     /// Resolve uma mudança externa no documento ativo.
     Reload,
     KeepMine,
+    /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
+    /// comandos, `":"` linha).
+    Palette(&'static str),
 }
 
 /// Edições do texto.
@@ -106,6 +109,10 @@ pub fn classic(chord: Chord) -> Option<Action> {
     match (chord.key, ctrl, alt) {
         (Key::Char('q'), true, false) => command(ids::QUIT),
         (Key::Char('s'), true, false) => Some(Action::Save),
+        (Key::Char('p'), true, false) if shift => Some(Action::Palette(">")),
+        (Key::Char('p'), true, false) => Some(Action::Palette("")),
+        (Key::Function(1), false, false) => Some(Action::Palette(">")),
+        (Key::Char('g'), true, false) => Some(Action::Palette(":")),
         (Key::Char('n'), true, false) => Some(Action::NewDocument),
         (Key::Char('r'), true, false) => Some(Action::Reload),
         (Key::Char('k'), true, false) => Some(Action::KeepMine),
@@ -158,7 +165,7 @@ pub fn classic(chord: Chord) -> Option<Action> {
 }
 
 /// Atalhos mostrados na ajuda da barra de status.
-pub const HINT: &str = "Ctrl+S salvar · Ctrl+Z desfazer · Ctrl+Q sair · Ctrl+W fechar · Ctrl+B lateral · Ctrl+E explorador";
+pub const HINT: &str = "Ctrl+P arquivos · F1 comandos · Ctrl+S salvar · Ctrl+Z desfazer · Ctrl+Q sair · Ctrl+E explorador";
 
 #[cfg(test)]
 mod tests {

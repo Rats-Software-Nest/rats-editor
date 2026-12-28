@@ -81,6 +81,33 @@ pub struct Listing {
 /// evita ciclos e saídas do projeto. Arquivos ocultos são incluídos: o
 /// explorador decide se os mostra.
 pub fn list(root: &Path, limits: ListLimits) -> Listing {
+    list_with(root, limits, |_| false)
+}
+
+/// Pastas que a busca de arquivos da paleta não percorre: saídas de build,
+/// dependências e pastas ocultas.
+pub const SEARCH_SKIPPED: [&str; 2] = ["target", "node_modules"];
+
+/// Arquivos do workspace para a busca da paleta, relativos à raiz, sem as
+/// pastas de [`SEARCH_SKIPPED`] nem pastas ocultas.
+pub fn search_files(root: &Path, limits: ListLimits) -> Vec<PathBuf> {
+    list_with(root, limits, |name| {
+        name.to_str()
+            .is_some_and(|name| name.starts_with('.') || SEARCH_SKIPPED.contains(&name))
+    })
+    .entries
+    .into_iter()
+    .filter(|entry| entry.kind == EntryKind::File)
+    .map(|entry| entry.path)
+    .collect()
+}
+
+/// Como [`list`], sem descer nas pastas para as quais `skip_dir` responde sim.
+fn list_with(
+    root: &Path,
+    limits: ListLimits,
+    skip_dir: impl Fn(&std::ffi::OsStr) -> bool,
+) -> Listing {
     let mut listing = Listing {
         entries: Vec::new(),
         truncated: false,
@@ -112,6 +139,9 @@ pub fn list(root: &Path, limits: ListLimits) -> Listing {
             } else {
                 file_type.is_dir()
             };
+            if directory && skip_dir(&name) {
+                continue;
+            }
             if directory && !file_type.is_symlink() {
                 if depth + 1 < limits.max_depth {
                     queue.push_back((path.clone(), depth + 1));
@@ -219,6 +249,25 @@ mod tests {
         );
         assert_eq!(short.entries.len(), 2);
         assert!(short.truncated);
+    }
+
+    #[test]
+    fn search_skips_build_and_hidden_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["src", "target/debug", "node_modules/x", ".cache"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for file in [
+            "src/a.rs",
+            "target/debug/b",
+            "node_modules/x/c.js",
+            ".cache/d",
+            ".env",
+        ] {
+            fs::write(dir.path().join(file), "").unwrap();
+        }
+        let files = search_files(dir.path(), ListLimits::default());
+        assert_eq!(files, [PathBuf::from(".env"), PathBuf::from("src/a.rs")]);
     }
 
     #[test]

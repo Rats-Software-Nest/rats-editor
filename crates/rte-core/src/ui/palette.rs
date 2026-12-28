@@ -104,6 +104,14 @@ pub struct PaletteItem {
     pub action: PaletteAction,
 }
 
+/// Arquivos do workspace que a busca de arquivos também considera, relativos a
+/// `root`. O núcleo não lê o disco: o frontend fornece a listagem.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectFiles<'a> {
+    pub root: &'a Path,
+    pub files: &'a [PathBuf],
+}
+
 /// Estado da paleta aberta: consulta e item selecionado.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Palette {
@@ -151,10 +159,21 @@ impl Palette {
 
     /// Resultados da consulta, do mais ao menos relevante.
     pub fn results(&self, state: &EditorState, registry: &CommandRegistry) -> Vec<PaletteItem> {
+        self.results_with(state, registry, None)
+    }
+
+    /// Como [`Palette::results`], incluindo os arquivos do workspace na busca
+    /// de arquivos (depois dos abertos e recentes, em empates).
+    pub fn results_with(
+        &self,
+        state: &EditorState,
+        registry: &CommandRegistry,
+        project: Option<ProjectFiles<'_>>,
+    ) -> Vec<PaletteItem> {
         let (kind, text) = PaletteKind::parse(&self.query);
         let text = text.trim();
         match kind {
-            PaletteKind::Files => ranked(text, files(state)),
+            PaletteKind::Files => ranked(text, files(state, project)),
             PaletteKind::Commands => ranked(
                 text,
                 registry.available(state).map(|spec| {
@@ -197,13 +216,23 @@ impl Palette {
 
     /// Ação do item selecionado, se houver resultados.
     pub fn accept(&self, state: &EditorState, registry: &CommandRegistry) -> Option<PaletteAction> {
-        let results = self.results(state, registry);
+        self.accept_with(state, registry, None)
+    }
+
+    /// Como [`Palette::accept`], com os arquivos do workspace.
+    pub fn accept_with(
+        &self,
+        state: &EditorState,
+        registry: &CommandRegistry,
+        project: Option<ProjectFiles<'_>>,
+    ) -> Option<PaletteAction> {
+        let results = self.results_with(state, registry, project);
         let index = self.selected.min(results.len().checked_sub(1)?);
         results.into_iter().nth(index).map(|item| item.action)
     }
 }
 
-fn files(state: &EditorState) -> Vec<(String, PaletteItem)> {
+fn files(state: &EditorState, project: Option<ProjectFiles<'_>>) -> Vec<(String, PaletteItem)> {
     let open = state.tabs().into_iter().map(|tab| {
         let detail = state
             .document(tab.id)
@@ -233,7 +262,37 @@ fn files(state: &EditorState) -> Vec<(String, PaletteItem)> {
             };
             (format!("{name} {}", paths::display(path)), item)
         });
-    open.chain(recent).collect()
+    let recent_keys: std::collections::HashSet<PathBuf> = state
+        .recent()
+        .iter()
+        .map(|path| crate::paths::normalize(path))
+        .collect();
+    let known = |path: &Path| {
+        state.find_path(path).is_some() || recent_keys.contains(&crate::paths::normalize(path))
+    };
+    let project = project
+        .into_iter()
+        .flat_map(|project| {
+            project
+                .files
+                .iter()
+                .map(move |relative| (relative, project.root.join(relative)))
+        })
+        .filter(|(_, path)| !known(path))
+        .map(|(relative, path)| {
+            let shown = paths::display(relative);
+            let name = relative
+                .file_name()
+                .map(|name| paths::display(Path::new(name)))
+                .unwrap_or_else(|| shown.clone());
+            let item = PaletteItem {
+                label: name.clone(),
+                detail: shown.clone(),
+                action: PaletteAction::Open(path),
+            };
+            (format!("{name} {shown}"), item)
+        });
+    open.chain(recent).chain(project).collect()
 }
 
 fn line(text: &str, state: &EditorState) -> Option<PaletteItem> {

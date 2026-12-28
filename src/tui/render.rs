@@ -1,6 +1,6 @@
 //! Desenho do visualizador (K.03, K.04, K.07 a K.09).
 
-use super::{Viewer, keys::HINT, text};
+use super::{PALETTE_ROWS, Viewer, keys::HINT, text};
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -106,9 +106,11 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     if show_status {
         draw_status(viewer, status_area, buffer);
     }
+    let palette_cursor = draw_palette(viewer, area, buffer);
     viewer.depth.adapt_buffer(buffer);
     // Com a pergunta aberta, o cursor fica no fim do que foi digitado.
     let cursor = match &viewer.prompt {
+        _ if palette_cursor.is_some() => palette_cursor,
         Some(prompt) => {
             let typed = text::sanitize(&format!("{}{}", prompt.label, prompt.input)).width() as u16;
             Some((
@@ -442,4 +444,100 @@ fn draw_status(viewer: &Viewer, area: Rect, buffer: &mut Buffer) {
             style,
         );
     }
+}
+
+/// Desenha a paleta sobre o topo da tela e devolve a posição do cursor na
+/// consulta.
+fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u16)> {
+    let palette = viewer.interface.palette()?;
+    let theme = &viewer.theme;
+    let results = viewer.palette_results();
+    let width = area.width.saturating_sub(4).clamp(10, 90).min(area.width);
+    if width < 4 || area.height == 0 {
+        return None;
+    }
+    // Consulta, separador e pelo menos uma linha de resultado ou aviso; em
+    // terminais baixos cabem menos linhas.
+    let height = (2 + results.len().clamp(1, PALETTE_ROWS) as u16).min(area.height);
+    let shown = results
+        .len()
+        .min(PALETTE_ROWS)
+        .min(usize::from(height.saturating_sub(2)));
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + u16::from(area.height > height + 1);
+    let frame = Rect::new(x, y, width, height);
+    let surface = Style::default()
+        .fg(ui(theme, "foreground"))
+        .bg(ui(theme, "overlay"));
+    let muted = surface.fg(ui(theme, "muted"));
+    buffer.set_style(frame, surface);
+
+    let query = palette.query();
+    let prompt = "› ";
+    put(buffer, x + 1, y, prompt, 2, muted);
+    let typed = put(buffer, x + 3, y, query, width.saturating_sub(4), surface);
+    let kind = palette.kind();
+    let label = kind.description();
+    if usize::from(width) > query.width() + label.width() + 8 {
+        let lx = x + width - label.width() as u16 - 1;
+        put(buffer, lx, y, label, label.width() as u16, muted);
+    }
+    if height > 1 {
+        let rule = "─".repeat(usize::from(width));
+        put(buffer, x, y + 1, &rule, width, muted);
+    }
+
+    let first_row = y + 2;
+    if results.is_empty() {
+        let text = if kind.is_supported() {
+            "Nenhum resultado."
+        } else {
+            "Ainda indisponível: depende das bibliotecas de símbolos e busca."
+        };
+        if first_row < frame.bottom() {
+            put(
+                buffer,
+                x + 2,
+                first_row,
+                text,
+                width.saturating_sub(4),
+                muted,
+            );
+        }
+    } else {
+        let selected = palette.selected().min(results.len() - 1);
+        let top = selected.saturating_sub(shown.saturating_sub(1));
+        let highlight = surface.bg(ui(theme, "selection"));
+        for (row, item) in results.iter().enumerate().skip(top).take(shown) {
+            let line_y = first_row + (row - top) as u16;
+            if line_y >= frame.bottom() {
+                break;
+            }
+            let (style, detail_style) = if row == selected {
+                buffer.set_style(Rect::new(x, line_y, width, 1), highlight);
+                (
+                    highlight.add_modifier(Modifier::BOLD),
+                    highlight.fg(ui(theme, "muted")),
+                )
+            } else {
+                (surface, muted)
+            };
+            let inner = width.saturating_sub(4);
+            let end = put(buffer, x + 2, line_y, &item.label, inner, style);
+            let detail = text::sanitize(&item.detail);
+            let room = (x + 2 + inner).saturating_sub(end + 2);
+            if !detail.is_empty() && room > 3 {
+                let detail_width = (detail.width() as u16).min(room);
+                put(
+                    buffer,
+                    x + 2 + inner - detail_width,
+                    line_y,
+                    &detail,
+                    detail_width,
+                    detail_style,
+                );
+            }
+        }
+    }
+    Some((typed.min(x + width - 1), y))
 }
