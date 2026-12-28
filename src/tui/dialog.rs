@@ -239,7 +239,7 @@ impl Viewer {
     }
 
     /// Aciona o botão `index` do diálogo aberto.
-    fn press(&mut self, index: usize) {
+    pub(super) fn press(&mut self, index: usize) {
         let Some(dialog) = self.dialog.as_ref() else {
             return;
         };

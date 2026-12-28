@@ -1,6 +1,12 @@
 //! Desenho do visualizador (K.03, K.04, K.07 a K.09).
 
-use super::{HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer, dialog::DialogView, keys::HINT, text};
+use super::{
+    HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer,
+    dialog::DialogView,
+    keys::HINT,
+    mouse::{Hits, TextHit},
+    text,
+};
 use crate::highlight::Highlighter;
 use ratatui::{
     Frame,
@@ -54,6 +60,8 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     let base = theme.base_style();
     let buffer = frame.buffer_mut();
     buffer.set_style(area, base);
+    // A geometria clicável é refeita a cada desenho (K.10).
+    *viewer.hits.borrow_mut() = Hits::default();
 
     let regions = state.modes();
     let tabs = state.tabs();
@@ -110,9 +118,11 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     }
     let palette_cursor = draw_palette(viewer, area, buffer);
     let dialog = viewer.dialog_view();
-    let dialog_cursor = dialog
-        .as_ref()
-        .and_then(|dialog| draw_dialog(theme, dialog, area, buffer));
+    let dialog_cursor = dialog.as_ref().and_then(|dialog| {
+        let (cursor, buttons) = draw_dialog(theme, dialog, area, buffer);
+        viewer.hits.borrow_mut().buttons = buttons;
+        cursor
+    });
     viewer.depth.adapt_buffer(buffer);
     // Com um diálogo aberto, o cursor fica no campo dele (ou some); com a
     // paleta, na consulta.
@@ -153,7 +163,17 @@ fn draw_tabs(viewer: &Viewer, tabs: &[Tab], area: Rect, buffer: &mut Buffer) {
             }
             title
         })
-        .collect();
+        .collect::<Vec<String>>();
+    // Colunas de cada aba, como o widget as desenha: " título " e um
+    // separador de uma coluna entre elas.
+    let mut x = area.x;
+    let mut ranges = Vec::with_capacity(tabs.len());
+    for (tab, title) in tabs.iter().zip(&titles) {
+        let width = format!(" {title} ").width() as u16;
+        ranges.push((x, x.saturating_add(width), tab.id));
+        x = x.saturating_add(width + 1);
+    }
+    viewer.hits.borrow_mut().tabs = Some((area.y, ranges));
     let mut widget = Tabs::new(
         WidgetId::new(1).expect("identificador diferente de zero"),
         "Documentos abertos",
@@ -198,6 +218,15 @@ fn draw_explorer(viewer: &Viewer, area: Rect, buffer: &mut Buffer) {
     let height = usize::from(area.height.saturating_sub(1));
     let selected = rows.iter().position(|row| row.selected).unwrap_or(0);
     let top = selected.saturating_sub(height.saturating_sub(1));
+    viewer.hits.borrow_mut().explorer = Some((
+        Rect::new(
+            area.x,
+            area.y + 1,
+            area.width,
+            area.height.saturating_sub(1),
+        ),
+        top,
+    ));
     for (line, row) in rows.iter().skip(top).take(height).enumerate() {
         let y = area.y + 1 + line as u16;
         let mut style = surface;
@@ -312,6 +341,13 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
     // roda do mouse pode levar o texto para longe do cursor.
     let top = stored_top.min(total.saturating_sub(1));
     let left = stored_left;
+    viewer.hits.borrow_mut().text = Some(TextHit {
+        document: id,
+        area: Rect::new(area.x + gutter.min(area.width), area.y, width, area.height),
+        gutter_x: area.x,
+        top,
+        left,
+    });
 
     let selection_style = Style::default().bg(ui(theme, "selection"));
     let current_number = Style::default().fg(ui(theme, "foreground"));
@@ -597,10 +633,11 @@ fn draw_dialog(
     dialog: &DialogView,
     area: Rect,
     buffer: &mut Buffer,
-) -> Option<(u16, u16)> {
+) -> (Option<(u16, u16)>, Vec<Rect>) {
     let width = area.width.min(64);
+    let mut hits = Vec::new();
     if width < 8 || area.height < 3 {
-        return None;
+        return (None, hits);
     }
     let inner = width.saturating_sub(4);
     let message = wrap(&text::sanitize(&dialog.message), usize::from(inner));
@@ -709,8 +746,10 @@ fn draw_dialog(
                     .add_modifier(Modifier::BOLD);
             }
             let room = (x + width - 1).saturating_sub(bx);
-            bx = put(buffer, bx, buttons_row, label, room, style) + 2;
+            let end = put(buffer, bx, buttons_row, label, room, style);
+            hits.push(Rect::new(bx, buttons_row, end.saturating_sub(bx), 1));
+            bx = end + 2;
         }
     }
-    cursor
+    (cursor, hits)
 }

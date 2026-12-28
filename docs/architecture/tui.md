@@ -53,6 +53,7 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Tab, Shift+Tab | recuar (sem seleção, insere um nível) e desfazer o recuo |
 | Ctrl+Z, Ctrl+Y (ou Ctrl+Shift+Z) | desfazer e refazer |
 | Ctrl+A | selecionar tudo |
+| Ctrl+C, Ctrl+X, Ctrl+V | copiar, recortar e colar (registro do editor e OSC 52) |
 | Ctrl+D | duplicar as linhas da seleção |
 | Alt+↑, Alt+↓ | mover as linhas da seleção |
 | Ctrl+S | salvar; sem nome, pergunta o caminho |
@@ -71,9 +72,37 @@ apagar, Enter e movimentos.
 
 O `rats-terminal` entrega letras ASCII em minúsculas, com o Shift à parte; o
 `rte` refaz a maiúscula (`keys::typed`). Caracteres fora do ASCII (`ç`, `é`)
-chegam como digitados. Limites conhecidos, que dependem de um evento de texto
-no `rats-terminal` (como o `Event::Text` do `rats-wgpu`): Caps Lock sem Shift
-digita minúsculas, e colar com o terminal em modo de colagem não insere nada.
+chegam como digitados. Limite conhecido: Caps Lock sem Shift digita
+minúsculas. O `Event::Text` que resolve isso já existe na `develop` do
+`rats-terminal` (ee80fd5) e entra quando ele for promovido à `main`.
+
+## Mouse (K.10)
+
+O desenho guarda a geometria clicável do último quadro (`mouse::Hits`):
+
+- clicar no texto põe o cursor no grafema clicado (metade direita de um
+  caractere largo ou de uma tabulação vai para depois dele; depois do fim da
+  linha, o fim dela; na numeração, o começo da linha);
+- arrastar seleciona desde onde o botão foi apertado, rolando uma linha ao
+  passar da borda; Shift+clique estende a seleção;
+- clicar numa aba ativa o documento; numa linha do explorador, seleciona e
+  abre o arquivo ou expande a pasta;
+- com um diálogo aberto, só os botões dele respondem;
+- clicar fora da paleta a fecha;
+- a roda rola o texto, como antes.
+
+## Área de transferência (K.11)
+
+Ctrl+C copia a seleção (sem seleção, só avisa) para um registro do editor e
+envia o texto ao terminal pela sequência OSC 52, que muitos terminais repassam
+à área de transferência do sistema. Seleções acima de 74 000 bytes ficam só no
+registro, porque terminais e multiplexadores costumam recusar sequências
+maiores. Ctrl+X copia e apaga; Ctrl+V cola o registro do editor. Colar do
+sistema usa o colar do próprio terminal (em geral Ctrl+Shift+V), que chega como
+`Paste` com o texto inteiro: no documento entra num passo só de desfazer, com
+os fins de linha normalizados; no campo do "Salvar como" e na paleta entra só
+a primeira linha, sem caracteres de controle. Documentos somente leitura
+recusam a colagem.
 
 ## Salvar
 

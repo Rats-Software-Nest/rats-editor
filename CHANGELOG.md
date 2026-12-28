@@ -40,6 +40,10 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente K (parte 6): mouse e área de transferência. Clicar posiciona o
+  cursor, arrastar e Shift+clique selecionam, abas, explorador e botões dos
+  diálogos respondem ao clique. Ctrl+C, Ctrl+X e Ctrl+V com registro do editor
+  e OSC 52; colar do terminal chega inteiro, num passo de desfazer.
 - Frente K (parte 5): diálogos no terminal. Confirmações destrutivas, "Salvar
   como", substituição de arquivo e conflito ao salvar viram caixas no meio da
   tela, com botões escolhidos por Tab e setas, "Cancelar" como padrão nos

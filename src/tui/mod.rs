@@ -7,6 +7,7 @@
 
 mod dialog;
 pub mod keys;
+mod mouse;
 mod render;
 pub mod text;
 
@@ -68,7 +69,8 @@ pub fn available() -> bool {
 }
 
 /// Conduz o visualizador até o usuário sair.
-pub fn run(viewer: Viewer) -> io::Result<()> {
+pub fn run(mut viewer: Viewer) -> io::Result<()> {
+    viewer.osc52 = true;
     let capacity = NonZeroUsize::new(16).expect("capacidade positiva");
     let (runtime, _sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
     rats_terminal::run(runtime)
@@ -93,6 +95,14 @@ pub struct Viewer {
     viewport: Cell<(usize, usize)>,
     /// Diálogo aberto por cima do texto (K.07).
     pub(crate) dialog: Option<dialog::DialogState>,
+    /// Geometria clicável do último desenho (K.10).
+    pub(crate) hits: std::cell::RefCell<mouse::Hits>,
+    /// Documento e âncora da seleção enquanto o botão esquerdo está apertado.
+    dragging: Option<(DocumentId, usize)>,
+    /// Último texto copiado no editor (K.11).
+    pub(crate) clipboard: Option<String>,
+    /// Envia o texto copiado ao terminal por OSC 52 (desligado nos testes).
+    osc52: bool,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -149,6 +159,10 @@ impl Viewer {
             scroll: HashMap::new(),
             viewport: Cell::new((20, 80)),
             dialog: None,
+            hits: Default::default(),
+            dragging: None,
+            clipboard: None,
+            osc52: false,
             swallow_repeat: false,
             project_files: Vec::new(),
             highlights: std::cell::RefCell::new(HashMap::new()),
@@ -230,6 +244,19 @@ impl Viewer {
                 self.scroll_by(-isize::from(vertical) * 3);
                 Update::Draw
             }
+            Input::Mouse {
+                action: action @ (Mouse::Press(_) | Mouse::Drag(_) | Mouse::Release(_)),
+                column,
+                row,
+                modifiers,
+            } => {
+                self.mouse(action, column, row, modifiers);
+                Update::Draw
+            }
+            Input::Paste(text) => {
+                self.paste(text);
+                Update::Draw
+            }
             Input::Focus(true) => {
                 self.check_external(true);
                 Update::Draw
@@ -273,6 +300,11 @@ impl Viewer {
             Action::Reload => self.resolve_external(ExternalResolution::Reload),
             Action::KeepMine => self.resolve_external(ExternalResolution::KeepMine),
             Action::Palette(query) => self.open_palette(query),
+            Action::Copy => {
+                self.copy();
+            }
+            Action::Cut => self.cut(),
+            Action::Paste => self.paste_internal(),
         }
     }
 
@@ -947,5 +979,7 @@ mod tests;
 mod tests_edit;
 #[cfg(test)]
 mod tests_highlight;
+#[cfg(test)]
+mod tests_mouse;
 #[cfg(test)]
 mod tests_palette;
