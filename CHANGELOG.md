@@ -40,6 +40,10 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- L.4: substituir no projeto: Ctrl+H no painel Busca, Alt+X tira arquivos,
+  Alt+A pede confirmação; arquivos fechados gravados de forma atômica com a
+  checagem de conflito (os que mudaram depois da busca ficam de fora), abertos
+  recebem a troca no texto com desfazer.
 - L.3: busca no projeto com Ctrl+Shift+F (ou Alt+F): painel Busca na região
   lateral, varredura em thread com o crate `ignore` (respeita `.gitignore`, sem
   seguir links, sem binários), resultados aos poucos por arquivo, cancelamento

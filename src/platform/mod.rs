@@ -8,6 +8,7 @@ pub mod encoding;
 pub mod external;
 pub mod fs_store;
 pub mod logging;
+pub mod project_replace;
 pub mod project_search;
 pub mod session_file;
 pub mod settings_files;

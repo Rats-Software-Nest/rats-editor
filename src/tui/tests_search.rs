@@ -191,3 +191,127 @@ fn a_result_that_fails_to_open_selects_nothing() {
     );
     assert!(viewer.message.is_some());
 }
+
+/// Busca `query` com o campo de substituição `replacement` pronto.
+fn replace_setup(fixture: &Fixture, query: &str, replacement: &str) -> Viewer {
+    fs::write(
+        fixture.project.path().join("notas.txt"),
+        "gato\ngato preto\n",
+    )
+    .unwrap();
+    let readme = fixture.project.path().join("README.md");
+    let mut viewer = fixture.viewer(&readme, Mode::Development);
+    screen(&viewer, 120, 20);
+    key(&mut viewer, Key::Char('f'), alt());
+    typed(&mut viewer, query);
+    key(&mut viewer, Key::Enter, plain());
+    finish(&mut viewer);
+    key(&mut viewer, Key::Char('h'), ctrl());
+    typed(&mut viewer, replacement);
+    viewer
+}
+
+#[test]
+fn replaces_in_closed_and_open_files() {
+    let fixture = Fixture::new();
+    let mut viewer = replace_setup(&fixture, "gato", "rato");
+    fs::write(fixture.project.path().join("README.md"), "# gato\n").unwrap();
+    // Reabre o README com o conteúdo novo e busca de novo.
+    let readme = fixture.project.path().join("README.md");
+    let mut viewer2 = fixture.viewer(&readme, Mode::Development);
+    std::mem::swap(&mut viewer, &mut viewer2);
+    drop(viewer2);
+    screen(&viewer, 120, 20);
+    key(&mut viewer, Key::Char('f'), alt());
+    typed(&mut viewer, "gato");
+    key(&mut viewer, Key::Enter, plain());
+    finish(&mut viewer);
+    key(&mut viewer, Key::Char('h'), ctrl());
+    typed(&mut viewer, "rato");
+    let (lines, _) = screen(&viewer, 120, 20);
+    let joined = lines.join("\n");
+    assert!(joined.contains("[x] notas.txt (2)"), "{joined}");
+    assert!(joined.contains("rato"), "{joined}");
+    key(&mut viewer, Key::Char('a'), alt());
+    let (lines, _) = screen(&viewer, 120, 20);
+    assert!(lines.join("\n").contains("Substituir no projeto"));
+    // Cancelar vem escolhido: Enter não troca nada.
+    key(&mut viewer, Key::Enter, plain());
+    assert_eq!(
+        fs::read_to_string(fixture.project.path().join("notas.txt")).unwrap(),
+        "gato\ngato preto\n"
+    );
+    key(&mut viewer, Key::Char('a'), alt());
+    key(&mut viewer, Key::Left, plain());
+    key(&mut viewer, Key::Enter, plain());
+    // O arquivo fechado foi gravado; o aberto recebeu a troca no texto.
+    assert_eq!(
+        fs::read_to_string(fixture.project.path().join("notas.txt")).unwrap(),
+        "rato\nrato preto\n"
+    );
+    assert_eq!(text_of(&viewer), "# rato\n");
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "# gato\n");
+    let message = viewer.message.clone().unwrap();
+    assert!(message.contains("3 ocorrências trocadas"), "{message}");
+    assert!(message.contains("1 aberto sem salvar"), "{message}");
+    // Um Ctrl+Z desfaz a troca no documento aberto.
+    finish(&mut viewer);
+    viewer.interface.focus_editor();
+    key(&mut viewer, Key::Char('z'), ctrl());
+    assert_eq!(text_of(&viewer), "# gato\n");
+}
+
+#[test]
+fn excluded_and_changed_files_are_left_alone() {
+    let fixture = Fixture::new();
+    fs::write(fixture.project.path().join("outro.txt"), "gato\n").unwrap();
+    let mut viewer = replace_setup(&fixture, "gato", "rato");
+    // Linhas: notas.txt, 2 resultados, outro.txt, 1 resultado (ordem por nome:
+    // notas.txt antes de outro.txt). Tira o notas.txt.
+    key(&mut viewer, Key::Char('x'), alt());
+    let (lines, _) = screen(&viewer, 120, 20);
+    assert!(lines.join("\n").contains("[ ] notas.txt"));
+    // O outro.txt muda depois da busca.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(fixture.project.path().join("outro.txt"), "gato gato\n").unwrap();
+    key(&mut viewer, Key::Char('a'), alt());
+    key(&mut viewer, Key::Left, plain());
+    key(&mut viewer, Key::Enter, plain());
+    assert_eq!(
+        fs::read_to_string(fixture.project.path().join("notas.txt")).unwrap(),
+        "gato\ngato preto\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.project.path().join("outro.txt")).unwrap(),
+        "gato gato\n"
+    );
+    let message = viewer.message.clone().unwrap();
+    assert!(message.contains("mudou depois da busca"), "{message}");
+}
+
+#[test]
+fn replace_needs_a_current_search() {
+    let fixture = Fixture::new();
+    let mut viewer = replace_setup(&fixture, "gato", "rato");
+    // Muda a consulta sem buscar de novo.
+    key(&mut viewer, Key::Tab, plain());
+    typed(&mut viewer, "s");
+    key(&mut viewer, Key::Char('a'), alt());
+    assert!(viewer.dialog.is_none());
+    assert!(
+        viewer
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("A consulta mudou")
+    );
+}
+
+#[test]
+fn a_short_panel_with_the_replace_field_draws_inside() {
+    let fixture = Fixture::new();
+    let viewer = replace_setup(&fixture, "gato", "rato");
+    for height in 3..8 {
+        screen(&viewer, 120, height);
+    }
+}

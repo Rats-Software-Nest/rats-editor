@@ -7,15 +7,28 @@
 //! agrupados por arquivo. Setas e PgUp/PgDn andam pelas linhas, Enter (ou um
 //! clique) abre o arquivo no resultado, Alt+C, Alt+W e Alt+R mudam as opções e
 //! buscam de novo, e Esc cancela a busca em andamento e volta ao texto.
+//!
+//! Substituir no projeto (L.4): Ctrl+H mostra o campo "Substituir" e Tab
+//! troca de campo. Alt+X tira (ou devolve) o arquivo da linha selecionada, e
+//! Alt+A, ou Enter no campo "Substituir", pede confirmação num diálogo. Só
+//! vale para os resultados da busca atual, completa e sem limite. Arquivos
+//! fechados são gravados pelo [`crate::platform::project_replace`], que
+//! recusa os que mudaram depois da busca; documentos abertos recebem a troca
+//! no texto, com desfazer, e não são salvos.
 
 use super::Viewer;
-use crate::platform::project_search::{
-    self, FileMatches, SearchEvent, SearchHandle, SearchLimits, Summary,
+use super::dialog::{DialogState, Modal};
+use crate::platform::{
+    project_replace::{self, Skipped},
+    project_search::{self, FileMatches, SearchEvent, SearchHandle, SearchLimits, Summary},
 };
 use rats_input::{Chord, Key};
-use rte_core::ui::{Focus, PanelId};
+use rte_core::{
+    security::AccessDecision,
+    ui::{Focus, PanelId},
+};
 use rte_text::{Pattern, SearchOptions, Selection};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 /// Estado do painel.
 #[derive(Debug, Default)]
@@ -31,6 +44,20 @@ pub(crate) struct ProjectSearch {
     pub(crate) error: Option<String>,
     /// Linha selecionada na lista (cabeçalhos de arquivo e resultados).
     pub(crate) selected: usize,
+    /// Texto da substituição, com o campo visível (L.4).
+    pub(crate) replace: Option<String>,
+    /// Campo que recebe a digitação.
+    pub(crate) field: Field,
+    /// Arquivos (índices em `results`) tirados da substituição.
+    pub(crate) excluded: BTreeSet<usize>,
+}
+
+/// Campo do painel que recebe a digitação.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Field {
+    #[default]
+    Query,
+    Replace,
 }
 
 /// Linha da lista de resultados.
@@ -57,6 +84,21 @@ impl ProjectSearch {
     pub(crate) fn totals(&self) -> (usize, usize) {
         let lines = self.results.iter().map(|file| file.lines.len()).sum();
         (lines, self.results.len())
+    }
+
+    /// Campo em edição.
+    fn field_mut(&mut self) -> &mut String {
+        match (self.field, &mut self.replace) {
+            (Field::Replace, Some(replace)) => replace,
+            _ => &mut self.query,
+        }
+    }
+
+    /// Arquivo da linha selecionada.
+    fn selected_file(&self) -> Option<usize> {
+        self.rows().get(self.selected).map(|row| match *row {
+            Row::File(file) | Row::Line(file, _) => file,
+        })
     }
 
     fn key(&self) -> (String, SearchOptions, bool) {
@@ -142,6 +184,7 @@ impl Viewer {
         search.selected = 0;
         search.error = None;
         search.searched = None;
+        search.excluded.clear();
         if search.query.is_empty() {
             return;
         }
@@ -188,7 +231,33 @@ impl Viewer {
             Key::Home if m.control => search.selected = 0,
             Key::End if m.control => search.selected = count.saturating_sub(1),
             Key::Backspace if plain => {
-                search.query.pop();
+                search.field_mut().pop();
+            }
+            Key::Char('h') if m.control && !m.alt && !m.shift && !repeat => {
+                if search.replace.take().is_none() {
+                    search.replace = Some(String::new());
+                    search.field = Field::Replace;
+                } else {
+                    search.field = Field::Query;
+                }
+            }
+            Key::Tab if plain && !m.shift && search.replace.is_some() => {
+                search.field = match search.field {
+                    Field::Query => Field::Replace,
+                    Field::Replace => Field::Query,
+                };
+            }
+            Key::Char('x') if m.alt && !m.control && !repeat => {
+                if search.replace.is_some()
+                    && let Some(file) = search.selected_file()
+                    && !search.excluded.remove(&file)
+                {
+                    search.excluded.insert(file);
+                }
+            }
+            Key::Char('a') if m.alt && !m.control && !repeat => self.ask_project_replace(),
+            Key::Enter if plain && !repeat && search.field == Field::Replace => {
+                self.ask_project_replace();
             }
             Key::Enter if plain && !repeat => {
                 if search.searched.as_ref() == Some(&search.key()) && count > 0 {
@@ -212,7 +281,7 @@ impl Viewer {
             }
             // Teclas que editariam o documento não chegam a ele.
             Key::Delete | Key::Tab | Key::Left | Key::Right | Key::Home | Key::End if plain => {}
-            Key::Enter | Key::Escape | Key::Char('c' | 'w' | 'r') if repeat => {}
+            Key::Enter | Key::Escape | Key::Char('c' | 'w' | 'r' | 'h' | 'x' | 'a') if repeat => {}
             _ => return false,
         }
         true
@@ -222,7 +291,7 @@ impl Viewer {
     pub(super) fn search_text(&mut self, text: &str) {
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
         self.project_search
-            .query
+            .field_mut()
             .extend(line.chars().filter(|ch| !ch.is_control()));
     }
 
@@ -286,5 +355,177 @@ impl Viewer {
             return;
         }
         self.open_search_row(index);
+    }
+
+    /// Alt+A: confere se dá para substituir e pede confirmação.
+    fn ask_project_replace(&mut self) {
+        let search = &self.project_search;
+        let problem = if search.replace.is_none() {
+            Some("Ctrl+H mostra o campo de substituição.")
+        } else if search.running.is_some() {
+            Some("Espere a busca terminar para substituir.")
+        } else if search.searched.as_ref() != Some(&search.key()) {
+            Some("A consulta mudou: tecle Enter no campo da busca antes de substituir.")
+        } else if search
+            .summary
+            .is_some_and(|summary| summary.cancelled || summary.truncated.is_some())
+        {
+            Some("A busca não chegou ao fim (limite ou cancelada): refine a consulta.")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            self.message = Some(problem.into());
+            return;
+        }
+        let included: Vec<&FileMatches> = search
+            .results
+            .iter()
+            .enumerate()
+            .filter(|(file, _)| !search.excluded.contains(file))
+            .map(|(_, matches)| matches)
+            .collect();
+        if included.is_empty() {
+            self.message = Some("Nenhum arquivo marcado para substituir.".into());
+            return;
+        }
+        let lines = included.iter().map(|matches| matches.lines.len()).sum();
+        let files = included.len();
+        self.dialog = Some(DialogState {
+            kind: Modal::ProjectReplace { lines, files },
+            selected: 1,
+        });
+    }
+
+    /// Documento aberto do arquivo `path`, mesmo que aberto por outro
+    /// caminho (um link para a pasta, por exemplo).
+    fn open_document_at(&self, path: &std::path::Path) -> Option<rte_core::app::DocumentId> {
+        if let Some(id) = self.app.state.find_path(path) {
+            return Some(id);
+        }
+        let real = std::fs::canonicalize(path).ok()?;
+        self.app.state.documents().iter().find_map(|document| {
+            let other = document.path()?;
+            (std::fs::canonicalize(other).ok()? == real).then(|| document.id())
+        })
+    }
+
+    /// Substitui nos arquivos marcados (depois da confirmação) e busca de
+    /// novo.
+    pub(super) fn replace_in_project(&mut self) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let search = &self.project_search;
+        let Some(replacement) = search.replace.clone() else {
+            return;
+        };
+        let pattern = match Pattern::new(&search.query, search.options, search.regex) {
+            Ok(pattern) => pattern,
+            Err(error) => {
+                self.message = Some(error.to_string());
+                return;
+            }
+        };
+        let files: Vec<_> = search
+            .results
+            .iter()
+            .enumerate()
+            .filter(|(file, _)| !search.excluded.contains(file))
+            .map(|(_, matches)| (root.join(&matches.path), matches.stamp))
+            .collect();
+        let mut report = Report::default();
+        for (path, stamp) in files {
+            if let Some(id) = self.open_document_at(&path) {
+                let result = self.texts.edit(&mut self.app.state, id, |editor| {
+                    editor.replace_all_pattern(&pattern, &replacement)
+                });
+                match result {
+                    Ok(0) => {}
+                    Ok(count) => {
+                        report.replaced += count;
+                        report.open += 1;
+                    }
+                    // Somente leitura ou ainda carregando.
+                    Err(_) => report.skipped_open += 1,
+                }
+                continue;
+            }
+            // A mesma política do salvar: nenhum link (em qualquer parte do
+            // caminho) leva a gravação para fora do projeto.
+            let allowed = crate::platform::access::resolved_target(&path).is_ok_and(|resolved| {
+                self.access.check_save(&path, &resolved) == AccessDecision::Allow
+            });
+            if !allowed {
+                report.failed += 1;
+                continue;
+            }
+            match project_replace::replace_in_file(
+                &mut self.store,
+                &path,
+                stamp,
+                &pattern,
+                &replacement,
+            ) {
+                Ok(0) => {}
+                Ok(count) => {
+                    report.replaced += count;
+                    report.saved += 1;
+                }
+                Err(Skipped::Changed) => report.changed += 1,
+                Err(Skipped::ReadOnly | Skipped::NotText | Skipped::Failed) => report.failed += 1,
+            }
+        }
+        self.message = Some(report.describe());
+        self.run_project_search();
+    }
+}
+
+/// Resultado de uma substituição no projeto.
+#[derive(Debug, Default)]
+struct Report {
+    replaced: usize,
+    saved: usize,
+    open: usize,
+    changed: usize,
+    failed: usize,
+    skipped_open: usize,
+}
+
+impl Report {
+    fn describe(&self) -> String {
+        let plural =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut text = format!(
+            "{} trocadas: {} gravados",
+            plural(self.replaced, "ocorrência", "ocorrências"),
+            plural(self.saved, "arquivo", "arquivos"),
+        );
+        if self.open > 0 {
+            text.push_str(&format!(
+                ", {} sem salvar",
+                plural(self.open, "aberto", "abertos")
+            ));
+        }
+        text.push('.');
+        if self.changed > 0 {
+            text.push_str(&if self.changed == 1 {
+                " 1 arquivo mudou depois da busca e ficou de fora.".to_owned()
+            } else {
+                format!(
+                    " {} arquivos mudaram depois da busca e ficaram de fora.",
+                    self.changed
+                )
+            });
+        }
+        let failed = self.failed + self.skipped_open;
+        if failed > 0 {
+            text.push_str(&if failed == 1 {
+                " 1 arquivo não pôde ser alterado.".to_owned()
+            } else {
+                format!(" {failed} arquivos não puderam ser alterados.")
+            });
+        }
+        text
     }
 }
