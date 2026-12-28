@@ -121,10 +121,9 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
         // serem fechados.
         let viewer = Viewer::new(app, texts, root.clone(), dirs.clone());
         match chosen {
-            Some(Presentation::Gui) => gui::run(viewer),
-            _ => tui::run(viewer),
+            Some(Presentation::Gui) => gui::run(viewer).map_err(AppError::Window),
+            _ => tui::run(viewer).map_err(AppError::Frontend),
         }
-        .map_err(AppError::Frontend)
     })();
     if let Err(error) = &result {
         tracing::error!(event = "app.failed", code = error.code(), "{error}");
