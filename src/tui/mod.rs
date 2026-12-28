@@ -6,6 +6,7 @@
 //! números de linha, realce, paleta, barra de status, avisos e diálogos.
 
 mod dialog;
+mod find;
 pub mod keys;
 mod mouse;
 mod render;
@@ -92,6 +93,9 @@ pub struct Viewer {
     scroll: HashMap<DocumentId, (usize, usize)>,
     /// Linhas e colunas da área de texto no último desenho.
     viewport: Cell<(usize, usize)>,
+    /// Barra de busca no arquivo (L.1) e a última busca, para F3.
+    pub(crate) find: Option<find::FindBar>,
+    last_search: find::LastSearch,
     /// Diálogo aberto por cima do texto (K.07).
     pub(crate) dialog: Option<dialog::DialogState>,
     /// Geometria clicável do último desenho (K.10).
@@ -162,6 +166,8 @@ impl Viewer {
             dragging: None,
             clipboard: None,
             clipboard_request: None,
+            find: None,
+            last_search: Default::default(),
             swallow_repeat: false,
             project_files: Vec::new(),
             highlights: std::cell::RefCell::new(HashMap::new()),
@@ -231,7 +237,11 @@ impl Viewer {
                     }
                 } else if self.interface.palette().is_some() {
                     self.palette_key(chord);
-                } else if let Some(action) = keys::classic(chord) {
+                } else if self.find_active() && self.find_key(chord, state == KeyState::Repeat) {
+                    // Tratada pela barra de busca.
+                } else if let Some(action) = keys::classic(chord)
+                    && !(self.find_active() && keys::edits_text(&action))
+                {
                     self.act(action, state == KeyState::Repeat);
                 }
                 Update::Draw
@@ -318,6 +328,9 @@ impl Viewer {
             }
             Action::Cut => self.cut(),
             Action::Paste => self.paste_internal(),
+            Action::Find => self.open_find(),
+            Action::FindNext => self.find_step(rte_text::Direction::Forward),
+            Action::FindPrevious => self.find_step(rte_text::Direction::Backward),
         }
     }
 
@@ -423,6 +436,9 @@ impl Viewer {
         // Explorador sem espaço na tela não fica com o foco (como em `act`).
         if !self.explorer_fits() && self.explorer_focused() {
             self.interface.focus_editor();
+        }
+        if self.find_active() {
+            return self.find_text(text);
         }
         if printable.is_empty() || self.explorer_focused() {
             return;
@@ -1001,7 +1017,8 @@ impl CoreApplication for Viewer {
         let update = match event {
             Event::Input(input) => self.handle(input),
             Event::Tick => {
-                let expired = self.expire_notice() | self.catch_up_highlight();
+                let expired =
+                    self.expire_notice() | self.catch_up_highlight() | self.catch_up_find();
                 if self.check_external(false) | expired {
                     Update::Draw
                 } else {
@@ -1036,6 +1053,8 @@ impl View<()> for Viewer {
 mod tests;
 #[cfg(test)]
 mod tests_edit;
+#[cfg(test)]
+mod tests_find;
 #[cfg(test)]
 mod tests_highlight;
 #[cfg(test)]

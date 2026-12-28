@@ -57,6 +57,10 @@ pub enum Action {
     Copy,
     Cut,
     Paste,
+    /// Busca no arquivo (L.1): abre a barra, próximo e anterior resultado.
+    Find,
+    FindNext,
+    FindPrevious,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
     /// comandos, `":"` linha).
     Palette(&'static str),
@@ -101,6 +105,9 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Char('p'), true, false) => Some(Action::Palette("")),
         (Key::Function(1), false, false) => Some(Action::Palette(">")),
         (Key::Char('g'), true, false) => Some(Action::Palette(":")),
+        (Key::Char('f'), true, false) => Some(Action::Find),
+        (Key::Function(3), false, false) if shift => Some(Action::FindPrevious),
+        (Key::Function(3), false, false) => Some(Action::FindNext),
         (Key::Char('n'), true, false) => Some(Action::NewDocument),
         (Key::Char('r'), true, false) => Some(Action::Reload),
         (Key::Char('k'), true, false) => Some(Action::KeepMine),
@@ -156,8 +163,18 @@ pub fn classic(chord: Chord) -> Option<Action> {
     }
 }
 
+/// Ações que mudariam o texto: com a barra de busca aberta, são ignoradas.
+/// Colar fica de fora porque vai para a consulta.
+pub fn edits_text(action: &Action) -> bool {
+    matches!(action, Action::Edit(_) | Action::Enter | Action::Cut)
+        && !matches!(
+            action,
+            Action::Edit(Edit::Undo | Edit::Redo | Edit::SelectAll)
+        )
+}
+
 /// Atalhos mostrados na ajuda da barra de status.
-pub const HINT: &str = "Ctrl+P arquivos · F1 comandos · Ctrl+S salvar · Ctrl+Z desfazer · Ctrl+Q sair · Ctrl+E explorador";
+pub const HINT: &str = "Ctrl+P arquivos · F1 comandos · Ctrl+F buscar · Ctrl+S salvar · Ctrl+Z desfazer · Ctrl+Q sair · Ctrl+E explorador";
 
 #[cfg(test)]
 mod tests {

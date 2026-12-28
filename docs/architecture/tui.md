@@ -63,6 +63,8 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Ctrl+P | paleta: arquivos abertos, recentes e do projeto |
 | F1 ou Ctrl+Shift+P | paleta de comandos |
 | Ctrl+G | paleta: ir para linha (`:linha` ou `:linha:coluna`) |
+| Ctrl+F | buscar no arquivo (barra de busca) |
+| F3, Shift+F3 | próximo e anterior resultado da última busca |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
 Atalhos de comando só valem no toque: segurar a tecla repete só digitação,
@@ -192,6 +194,38 @@ Comandos que mexem no texto (novo documento, recarregar, manter a versão)
 passam pelos mesmos caminhos dos atalhos. Comandos com argumentos obrigatórios
 (trocar de modo por nome, mostrar uma região) avisam que a paleta ainda não
 pede argumentos; os modos têm comandos próprios sem argumentos.
+
+## Busca no arquivo (L.1)
+
+Ctrl+F abre uma barra na última linha da área de texto. A seleção de uma linha
+vira a consulta; sem ela, volta a última busca. A busca é incremental: cada
+letra procura de novo a partir de onde a busca começou e, sem resultado, a
+seleção volta ao ponto de partida.
+
+| Tecla na barra | Ação |
+| --- | --- |
+| Enter, F3 | próximo resultado (dá a volta no fim) |
+| Shift+Enter, Shift+F3 | resultado anterior (dá a volta no início) |
+| Alt+C | diferenciar maiúsculas e minúsculas (`Aa`) |
+| Alt+W | palavra inteira (`Palavra`) |
+| Backspace | apagar da consulta |
+| Ctrl+V ou colar do terminal | colar a primeira linha na consulta |
+| Esc | fechar a barra mantendo a seleção |
+
+Com a barra aberta, teclas que editariam o documento (Delete, Tab, Ctrl+X,
+Ctrl+D, Alt+↑/↓) são ignoradas; movimentos, salvar, desfazer e a paleta
+continuam valendo. Com a barra fechada, F3 e Shift+F3 repetem a última busca.
+
+A barra mostra "3 de 12" quando a seleção é um resultado, "12 resultados"
+quando não é, e "Nenhum resultado". A contagem percorre o texto inteiro com
+prazo de 10 ms por desenho e 100 ms por tique, como o realce, em pedaços de
+256 KiB (o prazo vale mesmo sem resultados), e aparece como "12+" até
+terminar; ela para em 100 000 resultados. Limite conhecido: cada letra da busca
+incremental e cada F3 copiam o texto no `rte-text` (cerca de 0,3 s num arquivo
+de 50 MB). O destaque (fundo e
+sublinhado) procura só nas linhas visíveis. A busca é literal e respeita
+fronteiras de grafema, pelo motor `rte-text`; expressões regulares chegam na
+L.2.
 
 ## Realce de sintaxe (K.05)
 

@@ -328,6 +328,9 @@ impl Viewer {
             palette.set_query(query);
             return;
         }
+        if self.find_active() {
+            return self.find_text(&text);
+        }
         if self.explorer_focused() {
             self.interface.focus_editor();
         }

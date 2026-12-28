@@ -3,6 +3,7 @@
 use super::{
     HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer,
     dialog::DialogView,
+    find::{self, COUNT_DRAW_BUDGET},
     keys::HINT,
     mouse::{Hits, PaletteHit, TextHit},
     text,
@@ -95,7 +96,16 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     if explorer_visible {
         draw_explorer(viewer, explorer_area, buffer);
     }
+    // A barra de busca ocupa a última linha da área de texto (L.1).
+    let [text_area, find_area] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(viewer.find.is_some() && text_area.height > 1)),
+    ])
+    .areas(text_area);
     let cursor = draw_text(viewer, text_area, buffer);
+    let find_cursor = (find_area.height > 0)
+        .then(|| draw_find(viewer, find_area, buffer))
+        .flatten();
     if let Some((text, level)) = notice {
         let color = match level {
             Level::Error => ui(theme, "error"),
@@ -129,7 +139,7 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     let cursor = if dialog.is_some() {
         dialog_cursor
     } else {
-        palette_cursor.or(cursor)
+        palette_cursor.or(find_cursor).or(cursor)
     };
     if let Some(position) = cursor {
         frame.set_cursor_position(position);
@@ -350,6 +360,18 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
     });
 
     let selection_style = Style::default().bg(ui(theme, "selection"));
+    // Ocorrências da busca nas linhas visíveis (L.1).
+    let found = viewer
+        .find
+        .as_ref()
+        .filter(|bar| !bar.query.is_empty() && total > top)
+        .map(|bar| {
+            let last = (top + usize::from(area.height)).min(total) - 1;
+            let range = text_buffer.line_range(top).start..text_buffer.line_range(last).end;
+            let offset = range.start;
+            find::visible_matches(&text_buffer.slice(range), offset, &bar.query, bar.options)
+        })
+        .unwrap_or_default();
     let current_number = Style::default().fg(ui(theme, "foreground"));
     let rows = usize::from(area.height).min(total - top);
     let highlighted = {
@@ -411,6 +433,11 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
                 .and_then(|(_, role)| theme.syntax(role.name()))
             {
                 style = style.fg(color);
+            }
+            if found.iter().any(|range| range.contains(&byte)) {
+                style = style
+                    .bg(ui(theme, "overlay"))
+                    .add_modifier(Modifier::UNDERLINED);
             }
             if selected.contains(&byte) {
                 style = selection_style;
@@ -504,6 +531,86 @@ fn draw_status(viewer: &Viewer, area: Rect, buffer: &mut Buffer) {
             style,
         );
     }
+}
+
+/// Desenha a barra de busca e devolve a posição do cursor na consulta.
+fn draw_find(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u16)> {
+    let theme = &viewer.theme;
+    let bar = viewer.find.as_ref()?;
+    let style = Style::default()
+        .fg(ui(theme, "foreground"))
+        .bg(ui(theme, "surface"));
+    buffer.set_style(area, style);
+    let label = "Buscar: ";
+    let mut x = put(
+        buffer,
+        area.x + 1,
+        area.y,
+        label,
+        area.width.saturating_sub(1),
+        style.fg(ui(theme, "muted")),
+    );
+    let query = text::sanitize(&bar.query);
+    // Opções e contagem à direita; a consulta usa o que sobra.
+    let count = viewer.app.state.active().and_then(|id| {
+        let count = viewer.find_count(id, COUNT_DRAW_BUDGET)?;
+        let selection = viewer.texts.get(id)?.editor.selection().range();
+        let total = count.matches.len();
+        let more = if count.complete() { "" } else { "+" };
+        Some(if total == 0 && count.complete() {
+            "Nenhum resultado".to_owned()
+        } else if let Ok(index) = count.matches.binary_search_by(|found| {
+            (found.start, found.end).cmp(&(selection.start, selection.end))
+        }) {
+            format!("{} de {total}{more}", index + 1)
+        } else {
+            format!("{total}{more} resultados")
+        })
+    });
+    let options = [
+        ("Aa", bar.options.case_sensitive),
+        ("Palavra", bar.options.whole_word),
+    ];
+    let options_width: u16 = options
+        .iter()
+        .map(|(name, _)| name.width() as u16 + 3)
+        .sum();
+    let count_text = count.unwrap_or_default();
+    let right_width = count_text.width() as u16 + 2 + options_width;
+    let room = area.right().saturating_sub(x + right_width + 1);
+    let shown = text::tail(&query, usize::from(room));
+    let query_end = put(
+        buffer,
+        x,
+        area.y,
+        &shown,
+        room,
+        style.add_modifier(Modifier::BOLD),
+    );
+    let cursor = (query_end < area.right()).then_some((query_end, area.y));
+    x = area.right().saturating_sub(right_width);
+    if x > query_end {
+        let muted = style.fg(ui(theme, "muted"));
+        x = put(buffer, x, area.y, &count_text, right_width, muted) + 2;
+        for (name, on) in options {
+            let toggle = if on {
+                style
+                    .bg(ui(theme, "selection"))
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                muted
+            };
+            x = put(
+                buffer,
+                x,
+                area.y,
+                &format!(" {name} "),
+                area.right().saturating_sub(x),
+                toggle,
+            ) + 1;
+        }
+    }
+    cursor
 }
 
 /// Desenha a paleta sobre o topo da tela e devolve a posição do cursor na

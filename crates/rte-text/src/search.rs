@@ -34,12 +34,27 @@ pub fn find_from(
     from: usize,
     options: SearchOptions,
 ) -> Option<Range<usize>> {
+    find_between(text, query, from..text.len() + 1, options)
+}
+
+/// Primeiro resultado que começa dentro de `starts` (o resultado pode
+/// terminar depois do fim do intervalo). Serve para buscar em pedaços, com
+/// prazo entre um e outro.
+pub fn find_between(
+    text: &str,
+    query: &str,
+    starts: Range<usize>,
+    options: SearchOptions,
+) -> Option<Range<usize>> {
+    let from = starts.start;
     if query.is_empty() || from > text.len() {
         return None;
     }
     let first = query.chars().next()?;
     let mut start = from;
-    while let Some(candidate) = next_candidate(text, start, first, options.case_sensitive) {
+    while let Some(candidate) = next_candidate(text, start, first, options.case_sensitive)
+        .filter(|candidate| *candidate < starts.end)
+    {
         if let Some(end) = match_at(text, candidate, query, options.case_sensitive)
             && is_grapheme_boundary_str(text, candidate)
             && is_grapheme_boundary_str(text, end)
@@ -177,5 +192,14 @@ mod tests {
             vec![0..3, 17..20]
         );
         assert_eq!(find_all("a.b", ".", words), vec![1..2]);
+    }
+
+    #[test]
+    fn finds_between_bounds_only() {
+        let options = SearchOptions::default();
+        assert_eq!(find_between("ab ab ab", "ab", 1..4, options), Some(3..5));
+        assert_eq!(find_between("ab ab ab", "ab", 1..3, options), None);
+        // O resultado pode passar do fim do intervalo.
+        assert_eq!(find_between("xxabc", "abc", 0..3, options), Some(2..5));
     }
 }

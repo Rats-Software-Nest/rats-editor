@@ -40,6 +40,9 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- L.1: busca no arquivo com Ctrl+F: barra incremental, F3 e Shift+F3, contagem
+  "3 de 12" com prazo por desenho, maiúsculas (Alt+C) e palavra inteira (Alt+W),
+  destaque das ocorrências visíveis e Esc mantendo a seleção.
 - Texto digitado pelo `Event::Text` do `rats-terminal` v0.2.0: Caps Lock,
   acentos compostos e IME entram com a caixa original, sem duplicar a tecla.
   A cópia para o sistema passa pelo pedido de clipboard do host.
