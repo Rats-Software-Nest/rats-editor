@@ -430,4 +430,12 @@ mod tests {
         let (files, _) = run(dir.path(), "gato", SearchLimits::default());
         assert!(files.is_empty(), "{files:?}");
     }
+
+    #[test]
+    fn empty_matches_do_not_loop() {
+        let pattern = Pattern::regex("a*", SearchOptions::default()).unwrap();
+        let lines = matches_in("baab\nxyz\n", &pattern, 400, &AtomicBool::new(false));
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].ranges, vec![1..3]);
+    }
 }
