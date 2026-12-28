@@ -23,7 +23,10 @@ use crate::platform::{
     project_search::{self, FileMatches, SearchEvent, SearchHandle, SearchLimits, Summary},
 };
 use rats_input::{Chord, Key};
-use rte_core::ui::{Focus, PanelId};
+use rte_core::{
+    security::AccessDecision,
+    ui::{Focus, PanelId},
+};
 use rte_text::{Pattern, SearchOptions, Selection};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
@@ -394,6 +397,19 @@ impl Viewer {
         });
     }
 
+    /// Documento aberto do arquivo `path`, mesmo que aberto por outro
+    /// caminho (um link para a pasta, por exemplo).
+    fn open_document_at(&self, path: &std::path::Path) -> Option<rte_core::app::DocumentId> {
+        if let Some(id) = self.app.state.find_path(path) {
+            return Some(id);
+        }
+        let real = std::fs::canonicalize(path).ok()?;
+        self.app.state.documents().iter().find_map(|document| {
+            let other = document.path()?;
+            (std::fs::canonicalize(other).ok()? == real).then(|| document.id())
+        })
+    }
+
     /// Substitui nos arquivos marcados (depois da confirmação) e busca de
     /// novo.
     pub(super) fn replace_in_project(&mut self) {
@@ -420,7 +436,7 @@ impl Viewer {
             .collect();
         let mut report = Report::default();
         for (path, stamp) in files {
-            if let Some(id) = self.app.state.find_path(&path) {
+            if let Some(id) = self.open_document_at(&path) {
                 let result = self.texts.edit(&mut self.app.state, id, |editor| {
                     editor.replace_all_pattern(&pattern, &replacement)
                 });
@@ -433,6 +449,15 @@ impl Viewer {
                     // Somente leitura ou ainda carregando.
                     Err(_) => report.skipped_open += 1,
                 }
+                continue;
+            }
+            // A mesma política do salvar: nenhum link (em qualquer parte do
+            // caminho) leva a gravação para fora do projeto.
+            let allowed = crate::platform::access::resolved_target(&path).is_ok_and(|resolved| {
+                self.access.check_save(&path, &resolved) == AccessDecision::Allow
+            });
+            if !allowed {
+                report.failed += 1;
                 continue;
             }
             match project_replace::replace_in_file(

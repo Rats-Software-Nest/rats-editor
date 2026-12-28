@@ -11,7 +11,7 @@
 
 use super::encoding;
 use rte_core::app::store::{DocumentStore, Expectation, FileStamp, StoreError};
-use rte_text::Pattern;
+use rte_text::{LineEnding, Pattern, line_ending};
 use std::{fs, path::Path};
 
 /// Por que um arquivo ficou de fora.
@@ -53,7 +53,17 @@ pub fn replace_in_file(
     if !decoded.is_editable() {
         return Err(Skipped::NotText);
     }
-    let (text, count) = pattern.replace_all(&decoded.text, replacement);
+    // Como no editor, a troca vê só `\n`, e o fim de linha original volta
+    // na gravação. Um arquivo com fins de linha misturados é trocado como
+    // está, para não unificá-los.
+    let detected = line_ending::detect(&decoded.text, LineEnding::Lf);
+    let (text, count) = if detected.mixed {
+        pattern.replace_all(&decoded.text, replacement)
+    } else {
+        let (text, count) =
+            pattern.replace_all(&line_ending::normalize(&decoded.text), replacement);
+        (line_ending::apply(&text, detected.line_ending), count)
+    };
     if count == 0 {
         return Ok(0);
     }
@@ -139,5 +149,20 @@ mod tests {
             Err(Skipped::ReadOnly)
         );
         assert_eq!(fs::read_to_string(&target).unwrap(), "gato\n");
+    }
+
+    #[test]
+    fn keeps_crlf_with_end_of_line_regex() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "a  \r\nb\r\n").unwrap();
+        let mut store = FsStore::new();
+        let before = stamp(&mut store, &path);
+        let pattern = Pattern::regex(r"[ \t]+$", SearchOptions::default()).unwrap();
+        assert_eq!(
+            replace_in_file(&mut store, &path, before, &pattern, ""),
+            Ok(1)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "a\r\nb\r\n");
     }
 }

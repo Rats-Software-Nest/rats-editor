@@ -750,7 +750,9 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
         .then_some((end, field_area.y));
     // Campo da substituição (L.4), quando visível.
     let mut top_y = area.y + 2;
-    if let Some(replace) = &search.replace {
+    if let Some(replace) = &search.replace
+        && top_y < area.bottom()
+    {
         let replace_area = Rect::new(area.x + 1, top_y, inner, 1);
         buffer.set_style(replace_area, field);
         let shown = text::tail(
@@ -787,6 +789,9 @@ fn draw_search(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16,
             ));
         }
         top_y += 1;
+    }
+    if top_y >= area.bottom() {
+        return cursor;
     }
     // Opções e situação.
     let mut x = area.x + 1;

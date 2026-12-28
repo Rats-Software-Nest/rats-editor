@@ -314,9 +314,13 @@ buscar de novo.
 - Arquivos fechados (`platform::project_replace`): lidos de novo pelo
   `FsStore`; se a marca (data e tamanho) mudou desde a busca, ficam de fora.
   Senão, todos os resultados são trocados e o arquivo é gravado de forma
-  atômica com a mesma checagem de conflito do salvar, mantendo a BOM. Links
-  simbólicos e arquivos sem permissão de escrita ficam de fora.
-- Documentos abertos: recebem a troca no texto, numa única entrada do
+  atômica com a mesma checagem de conflito do salvar, mantendo a BOM e o fim
+  de linha (a troca vê só `\n`, como no editor; um arquivo com fins de linha
+  misturados é trocado como está). Passa pela mesma política de acesso do
+  salvar: links simbólicos para fora do projeto, em qualquer parte do
+  caminho, e arquivos sem permissão de escrita ficam de fora.
+- Documentos abertos (também os abertos por outro caminho até o mesmo
+  arquivo): recebem a troca no texto, numa única entrada do
   histórico (um Ctrl+Z desfaz), e não são salvos. Somente leitura ou ainda
   carregando ficam de fora.
 

@@ -306,3 +306,12 @@ fn replace_needs_a_current_search() {
             .contains("A consulta mudou")
     );
 }
+
+#[test]
+fn a_short_panel_with_the_replace_field_draws_inside() {
+    let fixture = Fixture::new();
+    let viewer = replace_setup(&fixture, "gato", "rato");
+    for height in 3..8 {
+        screen(&viewer, 120, height);
+    }
+}
