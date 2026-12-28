@@ -329,6 +329,7 @@ impl Viewer {
             Action::Cut => self.cut(),
             Action::Paste => self.paste_internal(),
             Action::Find => self.open_find(),
+            Action::Replace => self.open_replace(),
             Action::FindNext => self.find_step(rte_text::Direction::Forward),
             Action::FindPrevious => self.find_step(rte_text::Direction::Backward),
         }

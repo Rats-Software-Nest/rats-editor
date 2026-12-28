@@ -1,11 +1,18 @@
-//! Busca no arquivo (Frente L, L.1).
+//! Busca e substituição no arquivo (Frente L, L.1 e L.2).
 //!
 //! Ctrl+F abre uma barra na parte de baixo do texto. A busca é incremental:
 //! cada letra procura de novo a partir de onde a busca começou. Enter e F3
 //! vão ao próximo resultado, Shift+Enter e Shift+F3 ao anterior, Alt+C liga
-//! maiúsculas e minúsculas, Alt+W palavra inteira, e Esc fecha a barra
-//! mantendo a seleção. Com a barra fechada, F3 e Shift+F3 repetem a última
-//! busca.
+//! maiúsculas e minúsculas, Alt+W palavra inteira, Alt+R expressão regular, e
+//! Esc fecha a barra mantendo a seleção. Com a barra fechada, F3 e Shift+F3
+//! repetem a última busca.
+//!
+//! Ctrl+H abre a mesma barra com uma segunda linha, de substituição (L.2).
+//! Tab alterna entre os campos; Enter no campo de substituição troca o
+//! resultado selecionado e vai ao próximo, e Alt+A troca todos num passo de
+//! desfazer. Na expressão regular, a substituição usa os grupos (`$1`,
+//! `${nome}`, `$$` para um cifrão); o erro de sintaxe aparece na barra.
+//! Documentos somente leitura só buscam.
 //!
 //! A contagem ("3 de 12") percorre o texto inteiro com prazo por desenho e por
 //! tique, como o realce: num arquivo grande ela aparece como "12+" até
@@ -14,10 +21,12 @@
 
 use super::Viewer;
 use rats_input::{Chord, Key};
-use rte_core::app::DocumentId;
-use rte_text::{Direction, SearchOptions, Selection, line_ending, search};
+use rte_core::app::{DocumentId, StateError};
+use rte_text::{Direction, Pattern, SearchOptions, Selection};
 use std::{
+    cell::RefCell,
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -32,27 +41,80 @@ pub(crate) const COUNT_LIMIT: usize = 100_000;
 /// mesmo quando não há resultado.
 const COUNT_CHUNK: usize = 256 * 1024;
 
+/// Campo da barra que recebe a digitação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    Query,
+    Replace,
+}
+
+/// Consulta, opções e se é expressão regular.
+type PatternKey = (String, SearchOptions, bool);
+type Compiled = Result<Rc<Pattern>, String>;
+
 /// Barra de busca aberta.
 #[derive(Debug, Clone)]
 pub(crate) struct FindBar {
     pub(crate) query: String,
     pub(crate) options: SearchOptions,
+    /// A consulta é uma expressão regular (Alt+R).
+    pub(crate) regex: bool,
+    /// Texto da substituição; `Some` com a linha de substituição aberta.
+    pub(crate) replace: Option<String>,
+    pub(crate) field: Field,
     /// Documento e seleção de onde a busca incremental parte.
     origin: Option<(DocumentId, Selection)>,
+    /// Padrão compilado para a consulta atual.
+    pattern: RefCell<Option<(PatternKey, Compiled)>>,
     /// Contagem dos resultados no texto inteiro.
-    pub(crate) count: std::cell::RefCell<Option<Count>>,
+    pub(crate) count: RefCell<Option<Count>>,
+}
+
+impl FindBar {
+    fn key(&self) -> PatternKey {
+        (self.query.clone(), self.options, self.regex)
+    }
+
+    /// Padrão da consulta: `None` com a consulta vazia, erro com a expressão
+    /// regular inválida.
+    pub(crate) fn pattern(&self) -> Option<Compiled> {
+        if self.query.is_empty() {
+            return None;
+        }
+        let key = self.key();
+        let mut slot = self.pattern.borrow_mut();
+        if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
+            let compiled = compile(&self.query, self.options, self.regex);
+            *slot = Some((key, compiled));
+        }
+        slot.as_ref().map(|(_, compiled)| compiled.clone())
+    }
+
+    /// Campo em edição.
+    fn field_mut(&mut self) -> &mut String {
+        match (self.field, self.replace.as_mut()) {
+            (Field::Replace, Some(replace)) => replace,
+            _ => &mut self.query,
+        }
+    }
+}
+
+fn compile(query: &str, options: SearchOptions, regex: bool) -> Compiled {
+    Pattern::new(query, options, regex)
+        .map(Rc::new)
+        .map_err(|error| error.to_string())
 }
 
 /// Resultados contados para uma consulta numa revisão do texto.
 #[derive(Debug, Clone)]
 pub(crate) struct Count {
-    key: (DocumentId, u64, String, SearchOptions),
+    key: (DocumentId, u64, PatternKey),
     pub(crate) matches: Vec<Range<usize>>,
     /// Onde a contagem continua; `None` quando terminou.
     next: Option<usize>,
     /// Cópia do texto enquanto a contagem não termina, para não copiar o
     /// documento a cada desenho.
-    text: Option<std::rc::Rc<str>>,
+    text: Option<Rc<str>>,
 }
 
 impl Count {
@@ -66,9 +128,11 @@ impl Count {
 pub(crate) struct LastSearch {
     pub(crate) query: String,
     pub(crate) options: SearchOptions,
+    pub(crate) regex: bool,
+    pub(crate) replace: String,
 }
 
-/// Texto da consulta: só a primeira linha, sem caracteres de controle.
+/// Texto de um campo: só a primeira linha, sem caracteres de controle.
 fn clean(text: &str) -> String {
     text.split(['\r', '\n'])
         .next()
@@ -82,6 +146,16 @@ impl Viewer {
     /// Abre a barra de busca (Ctrl+F). A seleção de uma linha vira a consulta;
     /// sem ela, volta a última busca.
     pub(super) fn open_find(&mut self) {
+        self.open_bar(false);
+    }
+
+    /// Abre a barra com a linha de substituição (Ctrl+H). Com consulta, a
+    /// digitação vai para a substituição.
+    pub(super) fn open_replace(&mut self) {
+        self.open_bar(true);
+    }
+
+    fn open_bar(&mut self, replace: bool) {
         let Some(id) = self.app.state.active() else {
             self.message = Some("Nenhum documento aberto para buscar.".into());
             return;
@@ -99,15 +173,32 @@ impl Viewer {
         } else {
             self.last_search.query.clone()
         };
-        let options = self
+        let (options, regex) = self
             .find
             .as_ref()
-            .map_or(self.last_search.options, |bar| bar.options);
+            .map_or((self.last_search.options, self.last_search.regex), |bar| {
+                (bar.options, bar.regex)
+            });
+        let open_replace = self.find.as_ref().and_then(|bar| bar.replace.clone());
+        let replace = if replace || open_replace.is_some() {
+            Some(open_replace.unwrap_or_else(|| self.last_search.replace.clone()))
+        } else {
+            None
+        };
+        let field = if replace.is_some() && !query.is_empty() {
+            Field::Replace
+        } else {
+            Field::Query
+        };
         self.interface.focus_editor();
         self.find = Some(FindBar {
             query,
             options,
+            regex,
+            replace,
+            field,
             origin: Some((id, selection)),
+            pattern: Default::default(),
             count: Default::default(),
         });
     }
@@ -121,9 +212,14 @@ impl Viewer {
     /// Fecha a barra e mantém a seleção.
     pub(super) fn close_find(&mut self) {
         if let Some(bar) = self.find.take() {
+            let replace = bar
+                .replace
+                .unwrap_or_else(|| std::mem::take(&mut self.last_search.replace));
             self.last_search = LastSearch {
                 query: bar.query,
                 options: bar.options,
+                regex: bar.regex,
+                replace,
             };
         }
     }
@@ -132,23 +228,29 @@ impl Viewer {
     /// para o mapa normal (movimentos, salvar, paleta...).
     pub(super) fn find_key(&mut self, chord: Chord, repeat: bool) -> bool {
         let m = chord.modifiers;
+        let plain = !m.control && !m.alt;
         // Tecla segurada repete só apagar e andar pelos resultados; os
         // atalhos da barra valem no toque.
         if repeat && !matches!(chord.key, Key::Backspace | Key::Enter | Key::Function(3)) {
-            let bar_shortcut = match chord.key {
-                Key::Escape | Key::Delete | Key::Tab => !m.control && !m.alt,
-                Key::Char('c' | 'w') => m.alt && !m.control,
-                Key::Char('f') => m.control && !m.alt,
+            return match chord.key {
+                Key::Escape | Key::Delete | Key::Tab => plain,
+                Key::Char('c' | 'w' | 'r' | 'a') => m.alt && !m.control,
+                Key::Char('f' | 'h') => m.control && !m.alt,
                 _ => false,
             };
-            return bar_shortcut;
         }
+        let replacing = self
+            .find
+            .as_ref()
+            .is_some_and(|bar| bar.field == Field::Replace);
         match chord.key {
-            Key::Escape if !m.control && !m.alt => {
+            Key::Escape if plain => {
                 self.swallow_repeat = true;
                 self.close_find();
             }
-            Key::Enter | Key::Function(3) if !m.control && !m.alt => {
+            // Enter no campo de substituição troca o resultado selecionado.
+            Key::Enter if plain && !m.shift && replacing => self.replace_with(false),
+            Key::Enter | Key::Function(3) if plain => {
                 let direction = if m.shift {
                     Direction::Backward
                 } else {
@@ -156,11 +258,23 @@ impl Viewer {
                 };
                 self.find_step(direction);
             }
-            Key::Backspace if !m.control && !m.alt => {
+            Key::Backspace if plain => {
                 if let Some(bar) = self.find.as_mut() {
-                    bar.query.pop();
+                    bar.field_mut().pop();
                 }
-                self.find_incremental();
+                if !replacing {
+                    self.find_incremental();
+                }
+            }
+            Key::Tab if plain => {
+                if let Some(bar) = self.find.as_mut()
+                    && bar.replace.is_some()
+                {
+                    bar.field = match bar.field {
+                        Field::Query => Field::Replace,
+                        Field::Replace => Field::Query,
+                    };
+                }
             }
             Key::Char('c') if m.alt && !m.control => {
                 if let Some(bar) = self.find.as_mut() {
@@ -174,25 +288,33 @@ impl Viewer {
                 }
                 self.find_incremental();
             }
-            // Ctrl+F com a barra aberta pega a seleção atual de novo.
+            Key::Char('r') if m.alt && !m.control => {
+                if let Some(bar) = self.find.as_mut() {
+                    bar.regex = !bar.regex;
+                }
+                self.find_incremental();
+            }
+            Key::Char('a') if m.alt && !m.control => self.replace_with(true),
+            // Ctrl+F e Ctrl+H com a barra aberta pegam a seleção de novo.
             Key::Char('f') if m.control && !m.alt => self.open_find(),
+            Key::Char('h') if m.control && !m.alt => self.open_replace(),
             // Teclas que editariam o documento ficam na barra.
-            Key::Delete | Key::Tab if !m.control && !m.alt => {}
+            Key::Delete if plain => {}
             _ => return false,
         }
         true
     }
 
-    /// Texto digitado ou colado na barra.
+    /// Texto digitado ou colado no campo em edição.
     pub(super) fn find_text(&mut self, text: &str) {
         let text = clean(text);
-        if text.is_empty() {
+        let Some(bar) = self.find.as_mut().filter(|_| !text.is_empty()) else {
             return;
+        };
+        bar.field_mut().push_str(&text);
+        if bar.field == Field::Query {
+            self.find_incremental();
         }
-        if let Some(bar) = self.find.as_mut() {
-            bar.query.push_str(&text);
-        }
-        self.find_incremental();
     }
 
     /// Ponto de partida da busca no documento ativo. Trocar de documento com a
@@ -209,8 +331,18 @@ impl Viewer {
         }
     }
 
+    /// Guarda a seleção atual como novo ponto de partida da busca.
+    fn find_moved(&mut self, id: DocumentId) {
+        let selection = self.texts.get(id).map(|text| text.editor.selection());
+        if let (Some(bar), Some(selection)) = (self.find.as_mut(), selection) {
+            bar.origin = Some((id, selection));
+        }
+        self.follow_cursor(id);
+    }
+
     /// Procura de novo a partir do início da busca, a cada mudança na consulta
-    /// ou nas opções. Sem resultado, a seleção volta ao ponto de partida.
+    /// ou nas opções. Sem resultado (ou com a expressão inválida), a seleção
+    /// volta ao ponto de partida.
     fn find_incremental(&mut self) {
         self.message = None;
         let Some(id) = self.app.state.active() else {
@@ -219,21 +351,33 @@ impl Viewer {
         let Some(origin) = self.find_origin(id) else {
             return;
         };
-        let Some(bar) = self.find.as_ref() else {
+        let Some(pattern) = self.find.as_ref().map(FindBar::pattern) else {
             return;
         };
-        let (query, options) = (bar.query.clone(), bar.options);
         let _ = self.texts.edit(&mut self.app.state, id, |editor| {
-            if query.is_empty() {
+            let Some(Ok(pattern)) = pattern else {
                 editor.set_selection(origin);
                 return;
-            }
+            };
             editor.set_selection(Selection::cursor(origin.range().start));
-            if editor.find(&query, options, Direction::Forward).is_none() {
+            if editor.find_pattern(&pattern, Direction::Forward).is_none() {
                 editor.set_selection(origin);
             }
         });
         self.follow_cursor(id);
+    }
+
+    /// Padrão da barra aberta ou, com ela fechada, da última busca.
+    fn current_pattern(&self) -> Option<Compiled> {
+        match &self.find {
+            Some(bar) => bar.pattern(),
+            None if self.last_search.query.is_empty() => None,
+            None => Some(compile(
+                &self.last_search.query,
+                self.last_search.options,
+                self.last_search.regex,
+            )),
+        }
     }
 
     /// Próximo ou anterior resultado (Enter, F3 e Shift com eles). Com a barra
@@ -243,30 +387,78 @@ impl Viewer {
         let Some(id) = self.app.state.active() else {
             return;
         };
-        let (query, options) = match &self.find {
-            Some(bar) => (bar.query.clone(), bar.options),
-            None => (self.last_search.query.clone(), self.last_search.options),
-        };
-        if query.is_empty() {
-            if self.find.is_none() {
-                self.open_find();
+        let pattern = match self.current_pattern() {
+            None => {
+                if self.find.is_none() {
+                    self.open_find();
+                }
+                return;
             }
-            return;
-        }
+            Some(Err(error)) => {
+                self.message = Some(format!("Expressão regular inválida: {error}."));
+                return;
+            }
+            Some(Ok(pattern)) => pattern,
+        };
         let found = self
             .texts
             .edit(&mut self.app.state, id, |editor| {
-                editor.find(&query, options, direction).is_some()
+                editor.find_pattern(&pattern, direction).is_some()
             })
             .unwrap_or(false);
         if found {
-            let selection = self.texts.get(id).map(|text| text.editor.selection());
-            if let (Some(bar), Some(selection)) = (self.find.as_mut(), selection) {
-                bar.origin = Some((id, selection));
-            }
-            self.follow_cursor(id);
+            self.find_moved(id);
         } else if self.find.is_none() {
+            let query = text_preview(&self.last_search.query);
             self.message = Some(format!("Nenhum resultado para “{query}”."));
+        }
+    }
+
+    /// Substitui o resultado selecionado e vai ao próximo, ou todos os
+    /// resultados num passo de desfazer.
+    fn replace_with(&mut self, all: bool) {
+        self.message = None;
+        let Some(id) = self.app.state.active() else {
+            return;
+        };
+        let Some(bar) = self.find.as_ref() else {
+            return;
+        };
+        let Some(replacement) = bar.replace.clone() else {
+            self.message = Some("Para substituir, abra a barra com Ctrl+H.".into());
+            return;
+        };
+        let pattern = match bar.pattern() {
+            None => return,
+            Some(Err(error)) => {
+                self.message = Some(format!("Expressão regular inválida: {error}."));
+                return;
+            }
+            Some(Ok(pattern)) => pattern,
+        };
+        let result = self.texts.edit(&mut self.app.state, id, |editor| {
+            if all {
+                editor.replace_all_pattern(&pattern, &replacement)
+            } else {
+                usize::from(editor.replace_current(&pattern, &replacement))
+            }
+        });
+        match result {
+            Ok(count) => {
+                if all {
+                    self.message = Some(match count {
+                        0 => "Nenhum resultado para substituir.".into(),
+                        1 => "1 substituição.".into(),
+                        n => format!("{n} substituições."),
+                    });
+                }
+                self.find_moved(id);
+            }
+            Err(StateError::ReadOnly(_)) => {
+                self.message =
+                    Some("Documento somente leitura: dá para buscar, não substituir.".into());
+            }
+            Err(error) => self.message = Some(self.describe(&error)),
         }
     }
 
@@ -287,19 +479,17 @@ impl Viewer {
     }
 
     /// Resultados contados até agora no documento `id`, continuando a
-    /// contagem por até `budget`.
+    /// contagem por até `budget`. `None` sem consulta ou com a expressão
+    /// inválida.
     pub(crate) fn find_count(&self, id: DocumentId, budget: Duration) -> Option<Count> {
         let bar = self.find.as_ref()?;
         let editor = &self.texts.get(id)?.editor;
-        let query = line_ending::normalize(&bar.query).into_owned();
-        if query.is_empty() {
-            return None;
-        }
-        let key = (id, editor.buffer().revision(), query, bar.options);
+        let pattern = bar.pattern()?.ok()?;
+        let key = (id, editor.buffer().revision(), bar.key());
         let mut slot = bar.count.borrow_mut();
         if slot.as_ref().is_none_or(|count| count.key != key) {
             *slot = Some(Count {
-                key: key.clone(),
+                key,
                 matches: Vec::new(),
                 next: Some(0),
                 text: None,
@@ -320,10 +510,10 @@ impl Viewer {
                 while end <= text.len() && !text.is_char_boundary(end) {
                     end += 1;
                 }
-                match search::find_between(&text, &key.2, from..end, key.3) {
+                match pattern.find_between(&text, from..end) {
                     Some(found) => {
-                        // Resultado vazio não acontece (consulta não vazia),
-                        // mas avançar ao menos um byte evita laço infinito.
+                        // Resultados vazios são pulados pelo padrão, mas
+                        // avançar ao menos um byte evita laço infinito.
                         from = found.end.max(found.start + 1);
                         count.matches.push(found);
                         if count.matches.len() >= COUNT_LIMIT {
@@ -349,16 +539,20 @@ impl Viewer {
     }
 }
 
-/// Resultados de `query` dentro de `range` do texto, para destacar as linhas
-/// visíveis. `slice` é o texto de `range`.
-pub(crate) fn visible_matches(
-    slice: &str,
-    offset: usize,
-    query: &str,
-    options: SearchOptions,
-) -> Vec<Range<usize>> {
-    let query = line_ending::normalize(query);
-    search::find_all(slice, &query, options)
+/// Consulta curta para mensagens.
+fn text_preview(query: &str) -> String {
+    let mut preview: String = query.chars().take(40).collect();
+    if preview.len() < query.len() {
+        preview.push('…');
+    }
+    preview
+}
+
+/// Resultados de `pattern` dentro do trecho visível `slice`, que começa no
+/// byte `offset` do texto.
+pub(crate) fn visible_matches(slice: &str, offset: usize, pattern: &Pattern) -> Vec<Range<usize>> {
+    pattern
+        .find_all(slice)
         .into_iter()
         .map(|found| found.start + offset..found.end + offset)
         .collect()

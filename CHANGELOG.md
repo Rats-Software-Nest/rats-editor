@@ -40,6 +40,10 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- L.2: substituir no arquivo com Ctrl+H (Enter substitui e vai ao próximo, Alt+A
+  todos num passo de desfazer) e expressões regulares com Alt+R pelo crate
+  `regex` no `rte-text` (`Pattern`, grupos `$1` na substituição, erro na barra).
+  Documentos somente leitura só buscam.
 - L.1: busca no arquivo com Ctrl+F: barra incremental, F3 e Shift+F3, contagem
   "3 de 12" com prazo por desenho, maiúsculas (Alt+C) e palavra inteira (Alt+W),
   destaque das ocorrências visíveis e Esc mantendo a seleção.

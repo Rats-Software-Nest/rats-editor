@@ -3,7 +3,7 @@
 use super::{
     HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer,
     dialog::DialogView,
-    find::{self, COUNT_DRAW_BUDGET},
+    find::{self, COUNT_DRAW_BUDGET, Field},
     keys::HINT,
     mouse::{Hits, PaletteHit, TextHit},
     text,
@@ -99,7 +99,12 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     // A barra de busca ocupa a última linha da área de texto (L.1).
     let [text_area, find_area] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(u16::from(viewer.find.is_some() && text_area.height > 1)),
+        Constraint::Length(match &viewer.find {
+            // Com a substituição, a barra tem duas linhas (L.2).
+            Some(bar) if bar.replace.is_some() && text_area.height > 2 => 2,
+            Some(_) if text_area.height > 1 => 1,
+            _ => 0,
+        }),
     ])
     .areas(text_area);
     let cursor = draw_text(viewer, text_area, buffer);
@@ -364,12 +369,13 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
     let found = viewer
         .find
         .as_ref()
-        .filter(|bar| !bar.query.is_empty() && total > top)
-        .map(|bar| {
+        .filter(|_| total > top)
+        .and_then(|bar| bar.pattern()?.ok())
+        .map(|pattern| {
             let last = (top + usize::from(area.height)).min(total) - 1;
             let range = text_buffer.line_range(top).start..text_buffer.line_range(last).end;
             let offset = range.start;
-            find::visible_matches(&text_buffer.slice(range), offset, &bar.query, bar.options)
+            find::visible_matches(&text_buffer.slice(range), offset, &pattern)
         })
         .unwrap_or_default();
     let current_number = Style::default().fg(ui(theme, "foreground"));
@@ -533,65 +539,92 @@ fn draw_status(viewer: &Viewer, area: Rect, buffer: &mut Buffer) {
     }
 }
 
-/// Desenha a barra de busca e devolve a posição do cursor na consulta.
+/// Desenha a barra de busca (e a linha de substituição) e devolve a posição
+/// do cursor no campo em edição.
 fn draw_find(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u16)> {
     let theme = &viewer.theme;
     let bar = viewer.find.as_ref()?;
     let style = Style::default()
         .fg(ui(theme, "foreground"))
         .bg(ui(theme, "surface"));
+    let muted = style.fg(ui(theme, "muted"));
     buffer.set_style(area, style);
-    let label = "Buscar: ";
-    let mut x = put(
-        buffer,
-        area.x + 1,
-        area.y,
-        label,
-        area.width.saturating_sub(1),
-        style.fg(ui(theme, "muted")),
-    );
-    let query = text::sanitize(&bar.query);
-    // Opções e contagem à direita; a consulta usa o que sobra.
-    let count = viewer.app.state.active().and_then(|id| {
-        let count = viewer.find_count(id, COUNT_DRAW_BUDGET)?;
-        let selection = viewer.texts.get(id)?.editor.selection().range();
-        let total = count.matches.len();
-        let more = if count.complete() { "" } else { "+" };
-        Some(if total == 0 && count.complete() {
-            "Nenhum resultado".to_owned()
-        } else if let Ok(index) = count.matches.binary_search_by(|found| {
-            (found.start, found.end).cmp(&(selection.start, selection.end))
-        }) {
-            format!("{} de {total}{more}", index + 1)
-        } else {
-            format!("{total}{more} resultados")
-        })
-    });
+    // Contagem ou erro da expressão à direita da consulta.
+    let (status, status_style) = match bar.pattern() {
+        Some(Err(error)) => (
+            format!("Expressão inválida: {error}"),
+            style.fg(ui(theme, "error")),
+        ),
+        _ => (
+            viewer
+                .app
+                .state
+                .active()
+                .and_then(|id| {
+                    let count = viewer.find_count(id, COUNT_DRAW_BUDGET)?;
+                    let selection = viewer.texts.get(id)?.editor.selection().range();
+                    let total = count.matches.len();
+                    let more = if count.complete() { "" } else { "+" };
+                    Some(if total == 0 && count.complete() {
+                        "Nenhum resultado".to_owned()
+                    } else if let Ok(index) = count.matches.binary_search_by(|found| {
+                        (found.start, found.end).cmp(&(selection.start, selection.end))
+                    }) {
+                        format!("{} de {total}{more}", index + 1)
+                    } else {
+                        format!("{total}{more} resultados")
+                    })
+                })
+                .unwrap_or_default(),
+            muted,
+        ),
+    };
     let options = [
         ("Aa", bar.options.case_sensitive),
         ("Palavra", bar.options.whole_word),
+        (".*", bar.regex),
     ];
     let options_width: u16 = options
         .iter()
         .map(|(name, _)| name.width() as u16 + 3)
         .sum();
-    let count_text = count.unwrap_or_default();
-    let right_width = count_text.width() as u16 + 2 + options_width;
-    let room = area.right().saturating_sub(x + right_width + 1);
-    let shown = text::tail(&query, usize::from(room));
+    // Rótulos com a mesma largura, para os campos ficarem alinhados.
+    let replacing = bar.replace.is_some() && area.height > 1;
+    let labels = if replacing {
+        ["Buscar:     ", "Substituir: "]
+    } else {
+        ["Buscar: ", ""]
+    };
+    let field_x = area.x + 1 + labels[0].width() as u16;
+    let mut cursor = None;
+
+    // Linha da consulta: campo, contagem e opções.
+    put(
+        buffer,
+        area.x + 1,
+        area.y,
+        labels[0],
+        area.width.saturating_sub(1),
+        muted,
+    );
+    let status_width = (status.width() as u16).min(area.width / 2);
+    let right_width = status_width + 2 + options_width;
+    let room = area.right().saturating_sub(field_x + right_width + 1);
+    let query = text::tail(&text::sanitize(&bar.query), usize::from(room));
     let query_end = put(
         buffer,
-        x,
+        field_x,
         area.y,
-        &shown,
+        &query,
         room,
         style.add_modifier(Modifier::BOLD),
     );
-    let cursor = (query_end < area.right()).then_some((query_end, area.y));
-    x = area.right().saturating_sub(right_width);
+    if bar.field == Field::Query || !replacing {
+        cursor = (query_end < area.right()).then_some((query_end, area.y));
+    }
+    let mut x = area.right().saturating_sub(right_width);
     if x > query_end {
-        let muted = style.fg(ui(theme, "muted"));
-        x = put(buffer, x, area.y, &count_text, right_width, muted) + 2;
+        x = put(buffer, x, area.y, &status, status_width, status_style) + 2;
         for (name, on) in options {
             let toggle = if on {
                 style
@@ -608,6 +641,39 @@ fn draw_find(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
                 area.right().saturating_sub(x),
                 toggle,
             ) + 1;
+        }
+    }
+
+    // Linha da substituição, com a ajuda dos atalhos à direita.
+    if replacing {
+        let y = area.y + 1;
+        put(
+            buffer,
+            area.x + 1,
+            y,
+            labels[1],
+            area.width.saturating_sub(1),
+            muted,
+        );
+        let hint = "Tab troca · Enter substitui · Alt+A todos";
+        let hint_width = hint.width() as u16;
+        let room = area.right().saturating_sub(field_x + hint_width + 3);
+        let replace = bar.replace.as_deref().unwrap_or_default();
+        let shown = text::tail(&text::sanitize(replace), usize::from(room));
+        let end = put(
+            buffer,
+            field_x,
+            y,
+            &shown,
+            room,
+            style.add_modifier(Modifier::BOLD),
+        );
+        if bar.field == Field::Replace {
+            cursor = (end < area.right()).then_some((end, y));
+        }
+        let hint_x = area.right().saturating_sub(hint_width + 1);
+        if hint_x > end + 1 {
+            put(buffer, hint_x, y, hint, hint_width, muted);
         }
     }
     cursor

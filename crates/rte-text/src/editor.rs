@@ -5,6 +5,7 @@ use crate::{
     edit::{Change, Transaction},
     history::{EditKind, Entry, History},
     line_ending::{self, LineEnding},
+    pattern::Pattern,
     search::{self, SearchOptions},
     selection::Selection,
     storage::{RopeStorage, TextStorage},
@@ -475,6 +476,71 @@ impl<S: TextStorage> TextEditor<S> {
         }?;
         self.set_selection(Selection::new(found.start, found.end));
         Some(found)
+    }
+
+    /// Como [`Self::find`], com um [`Pattern`] (literal ou expressão regular).
+    pub fn find_pattern(
+        &mut self,
+        pattern: &Pattern,
+        direction: Direction,
+    ) -> Option<Range<usize>> {
+        let text = self.buffer.text();
+        let range = self.selection.range();
+        let found = match direction {
+            Direction::Forward => pattern.find_next(&text, range.end),
+            Direction::Backward => pattern.find_previous(&text, range.start),
+        }?;
+        self.set_selection(Selection::new(found.start, found.end));
+        Some(found)
+    }
+
+    /// Substitui a seleção, se ela for exatamente um resultado de `pattern`,
+    /// numa entrada do histórico, e seleciona o próximo resultado. Sem
+    /// seleção que seja resultado, só seleciona o próximo. Devolve se
+    /// substituiu.
+    pub fn replace_current(&mut self, pattern: &Pattern, replacement: &str) -> bool {
+        let text = self.buffer.text();
+        let range = self.selection.range();
+        let current = pattern
+            .find_from(&text, range.start)
+            .filter(|found| *found == range);
+        let Some(found) = current else {
+            self.find_pattern(pattern, Direction::Forward);
+            return false;
+        };
+        let inserted = pattern
+            .expand(&text, found.clone(), replacement)
+            .into_owned();
+        let end = found.start + inserted.len();
+        let mut transaction = Transaction::new();
+        transaction.push(Change {
+            start: found.start,
+            removed: text[found.clone()].to_owned(),
+            inserted,
+        });
+        self.commit(transaction, Selection::cursor(end), EditKind::Other);
+        self.history.break_group();
+        self.find_pattern(pattern, Direction::Forward);
+        true
+    }
+
+    /// Como [`Self::replace_all`], com um [`Pattern`]: na expressão regular, a
+    /// substituição usa os grupos (`$1`).
+    pub fn replace_all_pattern(&mut self, pattern: &Pattern, replacement: &str) -> usize {
+        let text = self.buffer.text();
+        let found = pattern.find_all(&text);
+        let mut transaction = Transaction::new();
+        for range in found.iter().rev() {
+            transaction.push(Change {
+                start: range.start,
+                removed: text[range.clone()].to_owned(),
+                inserted: pattern
+                    .expand(&text, range.clone(), replacement)
+                    .into_owned(),
+            });
+        }
+        self.commit_mapped(transaction);
+        found.len()
     }
 
     /// Substitui todos os resultados numa única entrada do histórico.
