@@ -75,7 +75,8 @@ tecla (`Event::Key`, letras ASCII em minúsculas, com o Shift à parte), usada s
 para atalhos, e depois o texto (`Event::Text`, com a caixa original). O `rte`
 insere texto só a partir do `Event::Text` (`Viewer::typed_text`), então Caps
 Lock, acentos compostos e caracteres fora do ASCII entram como digitados, sem
-duplicar. Combinações com Ctrl, Alt ou Super geram só a tecla. O texto vai para
+duplicar. Combinações com Ctrl, Alt ou Super geram só a tecla; a exceção é o
+AltGr no Windows, que chega como Ctrl+Alt e o host já converte em texto. O texto vai para
 o campo do diálogo aberto, para a consulta da paleta ou para o documento; com o
 explorador em foco, é ignorado.
 
