@@ -96,6 +96,8 @@ pub struct Viewer {
     /// Barra de busca no arquivo (L.1) e a última busca, para F3.
     pub(crate) find: Option<find::FindBar>,
     last_search: find::LastSearch,
+    /// A linha de substituição não coube no último desenho.
+    pub(crate) find_replace_hidden: Cell<bool>,
     /// Diálogo aberto por cima do texto (K.07).
     pub(crate) dialog: Option<dialog::DialogState>,
     /// Geometria clicável do último desenho (K.10).
@@ -168,6 +170,7 @@ impl Viewer {
             clipboard_request: None,
             find: None,
             last_search: Default::default(),
+            find_replace_hidden: Cell::new(false),
             swallow_repeat: false,
             project_files: Vec::new(),
             highlights: std::cell::RefCell::new(HashMap::new()),
@@ -329,6 +332,7 @@ impl Viewer {
             Action::Cut => self.cut(),
             Action::Paste => self.paste_internal(),
             Action::Find => self.open_find(),
+            Action::Replace => self.open_replace(),
             Action::FindNext => self.find_step(rte_text::Direction::Forward),
             Action::FindPrevious => self.find_step(rte_text::Direction::Backward),
         }

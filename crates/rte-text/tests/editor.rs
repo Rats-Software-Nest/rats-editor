@@ -295,3 +295,30 @@ fn pasting_is_its_own_undo_step() {
     e.undo();
     assert_eq!(e.text(), "");
 }
+
+#[test]
+fn replaces_current_match_then_selects_the_next() {
+    let mut editor = editor("ab ab ab");
+    let pattern = rte_text::Pattern::literal("ab", SearchOptions::default());
+    // Sem seleção que seja resultado, só seleciona o próximo.
+    assert!(!editor.replace_current(&pattern, "X"));
+    assert_eq!(editor.selection().range(), 0..2);
+    assert!(editor.replace_current(&pattern, "X"));
+    assert_eq!(editor.text(), "X ab ab");
+    assert_eq!(editor.selection().range(), 2..4);
+    assert!(editor.replace_current(&pattern, "X"));
+    assert_eq!(editor.text(), "X X ab");
+    // Cada substituição é um passo de desfazer.
+    editor.undo();
+    assert_eq!(editor.text(), "X ab ab");
+}
+
+#[test]
+fn replaces_all_with_regex_groups_in_one_step() {
+    let mut editor = editor("a=1\nb=2\n");
+    let pattern = rte_text::Pattern::regex(r"(\w)=(\d)", SearchOptions::default()).unwrap();
+    assert_eq!(editor.replace_all_pattern(&pattern, "$2=$1"), 2);
+    assert_eq!(editor.text(), "1=a\n2=b\n");
+    editor.undo();
+    assert_eq!(editor.text(), "a=1\nb=2\n");
+}

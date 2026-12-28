@@ -64,6 +64,7 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | F1 ou Ctrl+Shift+P | paleta de comandos |
 | Ctrl+G | paleta: ir para linha (`:linha` ou `:linha:coluna`) |
 | Ctrl+F | buscar no arquivo (barra de busca) |
+| Ctrl+H | substituir no arquivo (barra com a linha de substituição) |
 | F3, Shift+F3 | próximo e anterior resultado da última busca |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
@@ -208,6 +209,10 @@ seleção volta ao ponto de partida.
 | Shift+Enter, Shift+F3 | resultado anterior (dá a volta no início) |
 | Alt+C | diferenciar maiúsculas e minúsculas (`Aa`) |
 | Alt+W | palavra inteira (`Palavra`) |
+| Alt+R | expressão regular (`.*`) |
+| Tab | alternar entre consulta e substituição (com Ctrl+H) |
+| Enter no campo de substituição | substituir o resultado selecionado e ir ao próximo |
+| Alt+A | substituir todos, num passo de desfazer |
 | Backspace | apagar da consulta |
 | Ctrl+V ou colar do terminal | colar a primeira linha na consulta |
 | Esc | fechar a barra mantendo a seleção |
@@ -224,8 +229,39 @@ terminar; ela para em 100 000 resultados. Limite conhecido: cada letra da busca
 incremental e cada F3 copiam o texto no `rte-text` (cerca de 0,3 s num arquivo
 de 50 MB). O destaque (fundo e
 sublinhado) procura só nas linhas visíveis. A busca é literal e respeita
-fronteiras de grafema, pelo motor `rte-text`; expressões regulares chegam na
-L.2.
+fronteiras de grafema, pelo motor `rte-text`.
+
+### Substituir e expressões regulares (L.2)
+
+Ctrl+H abre a mesma barra com a linha "Substituir:". Se já há consulta, a
+digitação vai direto para a substituição; Tab troca de campo. Enter no campo
+de substituição troca o resultado selecionado (se a seleção for um resultado)
+e seleciona o próximo; cada troca é um passo de desfazer. Alt+A troca todos os
+resultados num único passo de desfazer e avisa quantos foram. A substituição
+é lembrada ao fechar e reabrir a barra.
+
+Alt+R liga a expressão regular, pelo crate `regex` no `rte-text`
+(`rte_text::Pattern`): tempo linear, sem referências para trás nem
+lookaround, `^` e `$` por linha, e a opção de maiúsculas vale em Unicode. Na
+substituição, `$1`, `${nome}` e `$$` (cifrão) vêm dos grupos. Resultados
+vazios (`^`, `a*`) e os que cortam um grapheme são pulados. Uma expressão
+inválida mostra o erro na barra no lugar da contagem, e Enter ou Alt+A só
+avisam. Em documentos somente leitura a busca funciona e a substituição é
+recusada com aviso.
+
+Com a barra aberta, Ctrl+H abre a linha de substituição e Ctrl+F a fecha, sem
+trocar a consulta. Ao abrir a barra com uma seleção e a expressão regular
+ligada, a seleção entra escapada (`a.b` vira `a\.b`). Numa tela baixa demais
+para a segunda linha, a digitação vai para a consulta.
+
+Limites conhecidos: na expressão regular, a contagem busca até o próximo
+resultado de uma vez (sem resultados, percorre o resto do arquivo num único
+desenho); e um resultado recusado por palavra inteira ou por cortar um
+grapheme faz a busca seguir do caractere seguinte, sem tentar outro resultado
+na mesma posição (`ab|abc` com palavra inteira não acha `abc`).
+
+Num terminal que manda Ctrl+H no Backspace (código 0x08), Backspace abre a
+substituição; a maioria manda 0x7F.
 
 ## Realce de sintaxe (K.05)
 

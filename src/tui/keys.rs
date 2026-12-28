@@ -59,6 +59,8 @@ pub enum Action {
     Paste,
     /// Busca no arquivo (L.1): abre a barra, próximo e anterior resultado.
     Find,
+    /// Substituir no arquivo (L.2): abre a barra com a linha de substituição.
+    Replace,
     FindNext,
     FindPrevious,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
@@ -106,6 +108,7 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Function(1), false, false) => Some(Action::Palette(">")),
         (Key::Char('g'), true, false) => Some(Action::Palette(":")),
         (Key::Char('f'), true, false) => Some(Action::Find),
+        (Key::Char('h'), true, false) => Some(Action::Replace),
         (Key::Function(3), false, false) if shift => Some(Action::FindPrevious),
         (Key::Function(3), false, false) => Some(Action::FindNext),
         (Key::Char('n'), true, false) => Some(Action::NewDocument),
