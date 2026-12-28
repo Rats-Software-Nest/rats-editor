@@ -41,6 +41,8 @@ rats-input = { git = "https://github.com/Rats-Software-Nest/rats-input", tag = "
 rats-runtime = { git = "https://github.com/Rats-Software-Nest/rats-runtime", rev = "d91f062dec9b3e757de1da8f6969030fb4f3455b", version = "0.1.0" }
 rats-terminal = { git = "https://github.com/Rats-Software-Nest/rats-terminal", tag = "v0.2.0", version = "0.2.0" }
 rats-theme = { git = "https://github.com/Rats-Software-Nest/rats-theme", rev = "04ceb380c8b002c3250587f7d6be816a91709960", version = "0.1.1" }
+# Janela (Frente M): mesma revisão que o rats-term usa.
+rats-wgpu = { git = "https://github.com/Rats-Software-Nest/rats-wgpu", rev = "84e28c4aae1f8f8afaff9ff94d24f6326c70a3ab", version = "0.1.0" }
 rats-widgets = { git = "https://github.com/Rats-Software-Nest/rats-widgets", rev = "a2b58dc2177bd77260ce01de32e251c13bda991a", version = "0.1.0" }
 ignore = "0.4.35"
 tracing = "0.1.41"

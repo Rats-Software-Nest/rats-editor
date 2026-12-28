@@ -5,6 +5,7 @@ mod error;
 use error::AppError;
 
 use rats_editor::documents::Texts;
+use rats_editor::gui;
 use rats_editor::platform::{
     Directories, FsStore, logging,
     settings_files::{FileIssue, load_settings},
@@ -103,14 +104,26 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
                 }
             }
         }
+        let mut chosen = None;
         app.start_with(|presentation| match presentation {
-            Presentation::Tui if tui::available() => Ok(()),
+            Presentation::Tui if tui::available() => {
+                chosen = Some(presentation);
+                Ok(())
+            }
+            Presentation::Gui if gui::available() => {
+                chosen = Some(presentation);
+                Ok(())
+            }
             other => Err(other),
         })
         .map_err(AppError::Initialization)?;
         // A sessão é gravada pelo frontend ao sair, antes de os documentos
         // serem fechados.
-        tui::run(Viewer::new(app, texts, root.clone(), dirs.clone())).map_err(AppError::Frontend)
+        let viewer = Viewer::new(app, texts, root.clone(), dirs.clone());
+        match chosen {
+            Some(Presentation::Gui) => gui::run(viewer).map_err(AppError::Window),
+            _ => tui::run(viewer).map_err(AppError::Frontend),
+        }
     })();
     if let Err(error) = &result {
         tracing::error!(event = "app.failed", code = error.code(), "{error}");

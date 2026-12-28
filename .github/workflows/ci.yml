@@ -33,3 +33,9 @@ jobs:
       - run: cargo test --locked --workspace --doc --all-features
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: scripts/check-crates.sh
+      - name: Instalar a tela virtual e a fonte
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            fonts-dejavu-core libxkbcommon-x11-0 mesa-vulkan-drivers xauth xdotool xvfb
+      - run: scripts/open-window.sh target/debug/rte
