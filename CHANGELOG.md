@@ -42,8 +42,9 @@
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
 - Frente K (parte 4): realce de sintaxe com as gramáticas padrão do
   `syntect` e as cores do `[syntax]` do `rats-theme`, em
-  `rats_editor::highlight`. Estado guardado a cada 128 linhas, prazo por
-  desenho e por tique, e a linguagem na barra de status.
+  `rats_editor::highlight`. Estado guardado a cada 128 linhas e na tela,
+  prazo por desenho e por tique, e a linguagem na barra de status. O
+  `rte-text` ganhou `Buffer::first_change_since`.
 - Fundação de `rte` em Rust Edition 2024, com Rust mínimo 1.92.
 - Seleção independente de modo de interface, frontend e perfil de edição.
 - Validação de argumentos, caminhos nativos, ajuda, versão e erros tipados.

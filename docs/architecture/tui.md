@@ -154,9 +154,12 @@ linha. A linguagem vem da extensão ou do nome do arquivo e, sem caminho, da
 primeira linha (`#!/bin/bash`); ela aparece na barra de status.
 
 O `syntect` analisa do início do arquivo, então o estado é guardado a cada 128
-linhas. Depois de uma edição, cada ponto guardado é conferido pelo hash do
-bloco anterior e os pontos a partir do primeiro bloco alterado são refeitos.
-Recarregar o arquivo esquece a análise.
+linhas e também na primeira linha da tela; os trechos da tela ficam guardados
+enquanto o texto não muda, então mover o cursor não reanalisa nada. Depois de
+uma edição, o buffer do `rte-text` informa o primeiro byte alterado
+(`Buffer::first_change_since`, que lembra as últimas 256 alterações) e só os
+pontos depois dele são descartados, sem reler o texto anterior. Sem essa
+informação, a análise recomeça. Recarregar o arquivo também a esquece.
 
 A análise custa algumas dezenas de microssegundos por linha (em release,
 cerca de 2,2 s para percorrer 1 MB de Rust; a primeira tela leva 25 ms). Para a

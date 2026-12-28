@@ -6,9 +6,10 @@
 //!
 //! O `syntect` analisa linha a linha a partir do início do arquivo. Para
 //! realçar só as linhas visíveis sem reanalisar tudo a cada desenho, o estado
-//! da análise é guardado a cada [`BLOCK`] linhas. Depois de uma edição, os
-//! pontos guardados são conferidos pelo hash do bloco anterior a cada um e
-//! descartados a partir do primeiro bloco que mudou.
+//! da análise é guardado a cada [`BLOCK`] linhas, e o da primeira linha da
+//! tela também. Depois de uma edição, o buffer informa o primeiro byte
+//! alterado ([`Buffer::first_change_since`]) e só os pontos depois dele são
+//! descartados, sem reler o texto anterior.
 //!
 //! A análise é lenta (dezenas de microssegundos por linha), então cada chamada
 //! recebe um prazo. Se a linha pedida está longe demais do último ponto
@@ -17,8 +18,6 @@
 
 use rte_text::{Buffer, TextStorage};
 use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
     ops::Range,
     path::Path,
     sync::OnceLock,
@@ -119,14 +118,17 @@ pub type LineSpans = Vec<(Range<usize>, Role)>;
 struct Checkpoint {
     state: ParseState,
     scopes: ScopeStack,
-    /// Hash do bloco que termina neste ponto (vazio para o primeiro).
-    previous: u64,
 }
 
 /// Realce de um documento, com os pontos guardados da análise.
 pub struct Highlighter {
     syntax: Option<&'static SyntaxReference>,
     checkpoints: Vec<Checkpoint>,
+    /// Estado no início da última faixa pedida, para rolar ou digitar na tela
+    /// sem voltar ao ponto guardado do bloco.
+    view: Option<(usize, Checkpoint)>,
+    /// Trechos da última faixa pedida, válidos enquanto o texto não muda.
+    cache: Option<(Range<usize>, Vec<LineSpans>)>,
     revision: Option<u64>,
     disabled: bool,
     /// Primeira linha pedida que o prazo não deixou alcançar.
@@ -150,6 +152,8 @@ impl Highlighter {
         Self {
             syntax,
             checkpoints: Vec::new(),
+            view: None,
+            cache: None,
             revision: None,
             disabled: false,
             wanted: None,
@@ -160,6 +164,8 @@ impl Highlighter {
     /// (recarregar), porque um buffer novo recomeça as revisões.
     pub fn reset(&mut self) {
         self.checkpoints.clear();
+        self.view = None;
+        self.cache = None;
         self.revision = None;
         self.disabled = false;
         self.wanted = None;
@@ -205,40 +211,50 @@ impl Highlighter {
         }
         let deadline = Instant::now().checked_add(budget);
         self.validate(buffer);
+        if let Some((range, spans)) = &self.cache
+            && *range == lines
+        {
+            self.wanted = None;
+            return Some(spans.clone());
+        }
         if self.checkpoints.is_empty() {
             self.checkpoints.push(Checkpoint {
                 state: ParseState::new(syntax),
                 scopes: ScopeStack::new(),
-                previous: 0,
             });
         }
         let total = buffer.len_lines();
         let end = lines.end.min(total);
+        // Parte do ponto conhecido mais adiante que não passe do início pedido.
         let block = (lines.start / BLOCK).min(self.checkpoints.len() - 1);
+        let mut base = block * BLOCK;
         let mut current = self.checkpoints[block].clone();
-        let mut hasher = DefaultHasher::new();
+        if let Some((line, checkpoint)) = &self.view
+            && *line <= lines.start
+            && *line > base
+        {
+            base = *line;
+            current = checkpoint.clone();
+        }
         let mut result = Vec::with_capacity(count);
-        for line in block * BLOCK..end {
-            if line > 0 && line % BLOCK == 0 {
-                let index = line / BLOCK;
-                if index == self.checkpoints.len() {
-                    current.previous = hasher.finish();
-                    self.checkpoints.push(current.clone());
-                }
-                hasher = DefaultHasher::new();
+        for line in base..end {
+            if line > 0 && line % BLOCK == 0 && line / BLOCK == self.checkpoints.len() {
+                self.checkpoints.push(current.clone());
             }
             // O prazo é conferido entre blocos e só depois do primeiro, para cada
             // chamada guardar ao menos um ponto novo e a análise sempre andar.
             if line < lines.start
-                && line > block * BLOCK
+                && line > base
                 && line % BLOCK == 0
                 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
             {
                 self.wanted = Some(lines.start);
                 return None;
             }
+            if line == lines.start {
+                self.view = Some((line, current.clone()));
+            }
             let text = buffer.line(line);
-            text.hash(&mut hasher);
             if text.len() > MAX_LINE_BYTES {
                 self.disabled = true;
                 self.wanted = None;
@@ -251,35 +267,36 @@ impl Highlighter {
         }
         result.resize(count, Vec::new());
         self.wanted = None;
+        self.cache = Some((lines, result.clone()));
         Some(result)
     }
 
-    /// Descarta os pontos guardados a partir do primeiro bloco que mudou
-    /// desde a última análise.
+    /// Descarta o que a última alteração invalidou: pontos guardados depois
+    /// da primeira linha alterada, o estado da tela se ficou depois dela e os
+    /// trechos guardados. Sem saber onde o texto mudou, recomeça do zero.
     fn validate<S: TextStorage>(&mut self, buffer: &Buffer<S>) {
         if self.revision == Some(buffer.revision()) {
             return;
         }
+        let changed = match self
+            .revision
+            .and_then(|revision| buffer.first_change_since(revision))
+        {
+            Some(None) | Some(Some(usize::MAX)) => None,
+            Some(Some(byte)) => Some(buffer.byte_to_line(byte.min(buffer.len_bytes()))),
+            None => Some(0),
+        };
         self.revision = Some(buffer.revision());
-        let total = buffer.len_lines();
-        for index in 1..self.checkpoints.len() {
-            let start = (index - 1) * BLOCK;
-            if index * BLOCK > total
-                || block_hash(buffer, start) != self.checkpoints[index].previous
-            {
-                self.checkpoints.truncate(index);
-                return;
-            }
+        let Some(line) = changed else {
+            return;
+        };
+        // O ponto do bloco k vale enquanto as linhas antes de k * BLOCK não mudam.
+        self.checkpoints.truncate(line / BLOCK + 1);
+        if self.view.as_ref().is_some_and(|(view, _)| *view > line) {
+            self.view = None;
         }
+        self.cache = None;
     }
-}
-
-fn block_hash<S: TextStorage>(buffer: &Buffer<S>, start: usize) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    for line in start..start + BLOCK {
-        buffer.line(line).hash(&mut hasher);
-    }
-    hasher.finish()
 }
 
 /// Analisa uma linha e devolve os trechos com papel. Um erro da gramática
@@ -398,6 +415,33 @@ mod tests {
             .spans(&buffer, far..far + 2, Duration::ZERO)
             .unwrap();
         assert_eq!(role_at(&spans[0], 0), Some(Role::Keyword));
+    }
+
+    #[test]
+    fn an_edit_keeps_the_checkpoints_before_it() {
+        let text = "fn a() {}\n".repeat(BLOCK * 5);
+        let mut editor: rte_text::TextEditor<RopeStorage> =
+            rte_text::TextEditor::from_text(&text, LineEnding::Lf, Default::default());
+        let mut highlighter = Highlighter::new(Some(Path::new("a.rs")), "");
+        let last = BLOCK * 5 - 2;
+        highlighter
+            .spans(editor.buffer(), last..last + 1, FOREVER)
+            .unwrap();
+        assert_eq!(highlighter.checkpoints.len(), 5);
+        // Digitar no último bloco mantém os pontos anteriores e o da tela.
+        editor.move_document_end(false);
+        editor.insert("// x");
+        highlighter
+            .spans(editor.buffer(), last..last + 1, FOREVER)
+            .unwrap();
+        assert_eq!(highlighter.checkpoints.len(), 5);
+        assert!(highlighter.view.is_some());
+        // Uma edição no começo descarta tudo depois dela.
+        editor.move_document_start(false);
+        editor.insert("/*");
+        highlighter.validate(editor.buffer());
+        assert_eq!(highlighter.checkpoints.len(), 1);
+        assert!(highlighter.view.is_none());
     }
 
     #[test]

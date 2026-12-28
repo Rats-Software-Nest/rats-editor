@@ -1,7 +1,6 @@
 //! Realce de sintaxe na tela (K.05).
 
 use super::tests::{Fixture, screen_buffer};
-use super::*;
 use rte_core::modes::Mode;
 use std::fs;
 
