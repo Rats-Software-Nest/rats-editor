@@ -82,6 +82,22 @@ pub fn follow(top: usize, cursor: usize, height: usize) -> usize {
     }
 }
 
+/// Final de `text` que cabe em `width` colunas (consultas longas mostram o
+/// trecho onde se digita).
+pub fn tail(text: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    let mut used = 0;
+    let mut start = text.len();
+    for (index, ch) in text.char_indices().rev() {
+        used += ch.width().unwrap_or(0);
+        if used > width {
+            break;
+        }
+        start = index;
+    }
+    text[start..].to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +124,12 @@ mod tests {
         assert_eq!(follow(10, 5, 20), 5);
         assert_eq!(follow(0, 25, 20), 6);
         assert_eq!(follow(3, 10, 20), 3);
+    }
+
+    #[test]
+    fn tail_keeps_the_end_that_fits() {
+        assert_eq!(tail("abcdef", 3), "def");
+        assert_eq!(tail("ab漢", 3), "b漢");
+        assert_eq!(tail("ab", 5), "ab");
     }
 }
