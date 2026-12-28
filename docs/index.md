@@ -27,6 +27,7 @@ architecture/workspace
 architecture/text-engine
 architecture/platform
 architecture/tui
+architecture/gui
 development/contributing
 changelog
 fundacao-rust
