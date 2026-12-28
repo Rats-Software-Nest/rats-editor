@@ -53,6 +53,10 @@ pub enum Action {
     /// Resolve uma mudança externa no documento ativo.
     Reload,
     KeepMine,
+    /// Área de transferência (K.11).
+    Copy,
+    Cut,
+    Paste,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
     /// comandos, `":"` linha).
     Palette(&'static str),
@@ -120,6 +124,9 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Char('z'), true, false) => edit(Edit::Undo),
         (Key::Char('y'), true, false) => edit(Edit::Redo),
         (Key::Char('a'), true, false) => edit(Edit::SelectAll),
+        (Key::Char('c'), true, false) => Some(Action::Copy),
+        (Key::Char('x'), true, false) => Some(Action::Cut),
+        (Key::Char('v'), true, false) => Some(Action::Paste),
         (Key::Char('d'), true, false) => edit(Edit::DuplicateLines),
         (Key::Up, false, true) => edit(Edit::MoveLinesUp),
         (Key::Down, false, true) => edit(Edit::MoveLinesDown),
