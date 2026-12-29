@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Ícone do rats-editor: folha de texto com cursor, nas cores do tema rats original. -->
+  <rect x="8" y="8" width="112" height="112" rx="22" fill="#28211C"/>
+  <rect x="30" y="24" width="68" height="80" rx="8" fill="#322A24" stroke="#EBDBB2" stroke-width="4"/>
+  <rect x="42" y="42" width="36" height="6" rx="3" fill="#EBDBB2"/>
+  <rect x="42" y="58" width="28" height="6" rx="3" fill="#EBDBB2" opacity="0.7"/>
+  <rect x="42" y="74" width="20" height="6" rx="3" fill="#EBDBB2" opacity="0.7"/>
+  <rect x="68" y="70" width="6" height="18" rx="2" fill="#D79921"/>
+</svg>

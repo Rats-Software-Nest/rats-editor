@@ -40,6 +40,9 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente M, parte 2: título da janela com o documento ativo e o estado,
+  fontes de reserva pelo fontconfig (ideogramas e símbolos), atalho
+  `.desktop`, ícone e `scripts/install-desktop.sh`.
 - Frente M, parte 1: `rte --gui` abre a mesma interface numa janela pelo
   `rats-wgpu` (texto digitado com Caps Lock, acentos e IME, área de
   transferência do sistema); fonte da configuração ou de `RTE_FONT`; teste em
