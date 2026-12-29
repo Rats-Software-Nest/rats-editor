@@ -1,5 +1,6 @@
 //! Desenho do visualizador (K.03, K.04, K.07 a K.09).
 
+use super::completion::COMPLETION_ROWS;
 use super::navigation::HOVER_LINES;
 use super::{
     HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer,
@@ -135,6 +136,7 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     let cursor = draw_text(viewer, text_area, buffer);
     if let Some(position) = cursor {
         draw_hover(viewer, text_area, position, buffer);
+        draw_completion(viewer, text_area, position, buffer);
     }
     let find_cursor = (find_area.height > 0)
         .then(|| draw_find(viewer, find_area, buffer))
@@ -1132,6 +1134,112 @@ fn draw_hover(viewer: &Viewer, area: Rect, cursor: (u16, u16), buffer: &mut Buff
             width - 4,
             surface,
         );
+    }
+}
+
+/// Lista de sugestões sob o cursor (acima dele se não couber).
+fn draw_completion(viewer: &Viewer, area: Rect, cursor: (u16, u16), buffer: &mut Buffer) {
+    let Some(menu) = &viewer.completion else {
+        return;
+    };
+    if viewer.app.state.active() != Some(menu.document) || area.width < 16 || area.height < 3 {
+        return;
+    }
+    let theme = &viewer.theme;
+    let rows = menu
+        .shown
+        .len()
+        .min(COMPLETION_ROWS)
+        .min(usize::from(area.height - 2));
+    let visible = menu.scroll..(menu.scroll + rows).min(menu.shown.len());
+    let line = |row: usize| {
+        let item = menu.item(row);
+        let kind = item.kind.unwrap_or("");
+        let label = text::sanitize(&item.label);
+        let detail = item
+            .detail
+            .as_deref()
+            .filter(|detail| *detail != item.label)
+            .map(text::sanitize)
+            .unwrap_or_default();
+        (kind, label, detail)
+    };
+    let kind_width = visible
+        .clone()
+        .map(|row| line(row).0.width())
+        .max()
+        .unwrap_or(0);
+    let longest = visible
+        .clone()
+        .map(|row| {
+            let (_, label, detail) = line(row);
+            let detail = if detail.is_empty() {
+                0
+            } else {
+                detail.width() + 2
+            };
+            kind_width + 1 + label.width() + detail
+        })
+        .max()
+        .unwrap_or(0);
+    let width = (longest + 4).clamp(16, 72).min(usize::from(area.width)) as u16;
+    let height = visible.len() as u16 + 2;
+    let (x, y) = cursor;
+    let top = if y + 1 + height <= area.bottom() {
+        y + 1
+    } else {
+        y.saturating_sub(height).max(area.y)
+    };
+    let left = x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(left, top, width, height);
+    let surface = Style::default()
+        .fg(ui(theme, "foreground"))
+        .bg(ui(theme, "surface"));
+    buffer.set_style(rect, surface);
+    let title = if menu.shown.len() > rows {
+        format!(" {}/{} ", menu.selected + 1, menu.shown.len())
+    } else {
+        String::new()
+    };
+    ratatui::widgets::Widget::render(
+        ratatui::widgets::Block::bordered()
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .border_style(surface.fg(ui(theme, "border")))
+            .title_bottom(ratatui::text::Line::from(title).right_aligned()),
+        rect,
+        buffer,
+    );
+    let inner = width - 4;
+    for (offset, row) in visible.enumerate() {
+        let (kind, label, detail) = line(row);
+        let y = rect.y + 1 + offset as u16;
+        let style = if row == menu.selected {
+            surface.bg(ui(theme, "selection"))
+        } else {
+            surface
+        };
+        buffer.set_style(Rect::new(rect.x + 1, y, width - 2, 1), style);
+        let mut x = rect.x + 2;
+        let end = rect.x + 2 + inner;
+        x = put(
+            buffer,
+            x,
+            y,
+            &format!("{kind:<kind_width$} "),
+            end - x,
+            style.fg(ui(theme, "muted")),
+        );
+        x = put(buffer, x, y, &label, end.saturating_sub(x), style);
+        if !detail.is_empty() && x + 2 < end {
+            put(
+                buffer,
+                x + 2,
+                y,
+                &detail,
+                end - x - 2,
+                style.fg(ui(theme, "muted")),
+            );
+        }
     }
 }
 

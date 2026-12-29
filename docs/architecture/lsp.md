@@ -1,8 +1,8 @@
 # Servidores de linguagem (Frente N)
 
 O `rte` conversa com servidores de linguagem pelo LSP 3.17. A parte 1 traz
-diagnósticos e a parte 2, hover e ir para a definição; completar, renomear e
-os símbolos da paleta vêm nas partes seguintes.
+diagnósticos, a parte 2, hover e ir para a definição, e a parte 3, completar
+código; renomear e os símbolos da paleta vêm nas partes seguintes.
 
 ## Quando um servidor é iniciado
 
@@ -92,11 +92,32 @@ Quando um servidor encerra, os diagnósticos dele são apagados.
 - Antes de cada pedido, o documento é sincronizado, para a posição valer no
   texto que o servidor vê. Sem servidor em execução, um aviso explica.
 
+## Completar código (parte 3)
+
+- **Ctrl+Espaço** pede `textDocument/completion`; os caracteres de gatilho
+  que o servidor anuncia em `completionProvider.triggerCharacters` (só os de
+  um caractere, como `.` e `:`) também pedem, em silêncio.
+- O editor anuncia `snippetSupport: false`. Se um servidor ainda mandar um
+  snippet, os marcadores saem (`${1:x}` vira `x`).
+- A lista aparece sob o cursor (ou acima), com tipo, rótulo e detalhe, até
+  10 linhas. Ela se filtra pela palavra antes do cursor: começo igual,
+  começo sem caixa e letras em ordem, desempatando por `sortText`. Com
+  `isIncomplete`, cada letra pede de novo.
+- ↑/↓ e PageUp/PageDown escolhem; Enter ou Tab aceitam; Esc fecha. Mover o
+  cursor para fora da palavra, colar ou clicar também fecha.
+- Aceitar troca o `textEdit` (estendido até o cursor, com as letras digitadas
+  desde o pedido) e aplica os `additionalTextEdits`, como um `use` no topo,
+  num único Ctrl+Z (`TextEditor::replace_ranges`). Trocas extras sobrepostas
+  ficam de fora.
+- Uma resposta só vale se, desde o pedido, o documento continuou ativo e só
+  letras de palavra foram digitadas logo depois do cursor.
+
 ## Testes
 
 `src/tui/tests_lsp.rs` usa um servidor simulado sobre `std::io::pipe`
 (`lsp::Launcher`): pedido e recusa, modos sem diagnósticos, `deny`,
 diagnósticos na tela e F8, sincronização de edição, salvamento e fechamento,
-servidor que encerra, e (`tests_navigation.rs`) hover, respostas vazias ou
-antigas, definição em outro arquivo e volta. O rust-analyzer real foi conferido à mão num
+servidor que encerra, (`tests_navigation.rs`) hover, respostas vazias ou
+antigas, definição em outro arquivo e volta, e (`tests_completion.rs`) lista,
+filtro, gatilho, `textEdit` com troca extra e respostas vazias ou antigas. O rust-analyzer real foi conferido à mão num
 terminal (`prompts/frente-n-lsp.md`).

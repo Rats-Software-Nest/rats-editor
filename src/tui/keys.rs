@@ -72,6 +72,8 @@ pub enum Action {
     Definition,
     /// Alt+B: voltar ao ponto de antes da definição.
     Back,
+    /// Ctrl+Espaço: sugestões para completar (N.3).
+    Complete,
     /// Busca no projeto (L.3): mostra o painel Busca.
     ProjectSearch,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
@@ -128,6 +130,7 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Function(8), false, false) => Some(Action::NextDiagnostic),
         (Key::Function(12), false, false) => Some(Action::Definition),
         (Key::Char('k'), false, true) => Some(Action::Hover),
+        (Key::Char(' '), true, false) => Some(Action::Complete),
         (Key::Char('b'), false, true) => Some(Action::Back),
         (Key::Char('n'), true, false) => Some(Action::NewDocument),
         (Key::Char('r'), true, false) => Some(Action::Reload),
@@ -187,11 +190,13 @@ pub fn classic(chord: Chord) -> Option<Action> {
 /// Ações que mudariam o texto: com a barra de busca aberta, são ignoradas.
 /// Colar fica de fora porque vai para a consulta.
 pub fn edits_text(action: &Action) -> bool {
-    matches!(action, Action::Edit(_) | Action::Enter | Action::Cut)
-        && !matches!(
-            action,
-            Action::Edit(Edit::Undo | Edit::Redo | Edit::SelectAll)
-        )
+    matches!(
+        action,
+        Action::Edit(_) | Action::Enter | Action::Cut | Action::Complete
+    ) && !matches!(
+        action,
+        Action::Edit(Edit::Undo | Edit::Redo | Edit::SelectAll)
+    )
 }
 
 /// Atalhos mostrados na ajuda da barra de status.

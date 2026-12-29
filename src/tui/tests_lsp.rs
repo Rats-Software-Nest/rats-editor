@@ -55,7 +55,7 @@ impl Launcher for Fake {
                     })),
                     "initialize" => Some(protocol::response(
                         id.unwrap(),
-                        json!({ "capabilities": { "positionEncoding": "utf-8" } }),
+                        json!({ "capabilities": { "positionEncoding": "utf-8", "completionProvider": { "triggerCharacters": [".", ":"] } } }),
                     )),
                     "textDocument/didOpen" => Some(protocol::notification(
                         "textDocument/publishDiagnostics",

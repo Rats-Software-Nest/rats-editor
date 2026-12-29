@@ -40,6 +40,9 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente N, parte 3: completar código com Ctrl+Espaço e os gatilhos do
+  servidor, lista filtrada ao digitar, Enter/Tab aceitam e trocas extras
+  (como `use`) entram no mesmo Ctrl+Z.
 - Frente N, parte 2: hover (Alt+K) numa caixa perto do cursor, ir para a
   definição (F12, abrindo o arquivo) e voltar (Alt+B).
 - Frente N, parte 1: cliente LSP (JSON-RPC próprio sobre `serde_json`) para

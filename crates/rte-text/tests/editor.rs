@@ -322,3 +322,32 @@ fn replaces_all_with_regex_groups_in_one_step() {
     editor.undo();
     assert_eq!(editor.text(), "a=1\nb=2\n");
 }
+
+#[test]
+fn replace_ranges_is_one_undo_step_and_puts_the_cursor_after_main() {
+    let mut e = editor("use a;\nfn f() { x.fo }\n");
+    // Troca `fo` por `foo()` e acrescenta um `use` no começo.
+    let start = "use a;\nfn f() { x.".len();
+    let edits = vec![
+        (start..start + 2, "foo()".to_owned()),
+        (0..0, "use b;\n".to_owned()),
+    ];
+    assert!(e.replace_ranges(&edits, 0));
+    assert_eq!(e.text(), "use b;\nuse a;\nfn f() { x.foo() }\n");
+    assert_eq!(e.selection().head, "use b;\nuse a;\nfn f() { x.foo()".len());
+    assert!(e.undo());
+    assert_eq!(e.text(), "use a;\nfn f() { x.fo }\n");
+}
+
+#[test]
+fn replace_ranges_refuses_overlaps_and_bad_ranges() {
+    let mut e = editor("ação");
+    assert!(!e.replace_ranges(&[(0..3, "x".into()), (2..4, "y".into())], 0));
+    assert!(
+        !e.replace_ranges(&[(0..2, "x".into())], 0),
+        "meio de caractere"
+    );
+    assert!(!e.replace_ranges(&[(0..99, "x".into())], 0));
+    assert!(!e.replace_ranges(&[(0..1, "x".into())], 1));
+    assert_eq!(e.text(), "ação");
+}

@@ -35,13 +35,22 @@ impl Viewer {
     /// Alt+K e F12: pede ao servidor o que está sob o cursor.
     pub(super) fn ask_server(&mut self, query: Query) {
         self.hover = None;
+        self.completion = None;
+        self.send_query(query, false);
+    }
+
+    /// Envia o pedido na posição do cursor. Com `quiet`, uma recusa não vira
+    /// aviso. Devolve se o pedido saiu.
+    pub(super) fn send_query(&mut self, query: Query, quiet: bool) -> bool {
         let state = &self.app.state;
         let Some(document) = state.active_document() else {
-            return;
+            return false;
         };
         let (Some(path), Some(content)) = (document.path(), self.texts.get(document.id())) else {
-            self.message = Some("Salve o documento para usar o servidor de linguagem.".into());
-            return;
+            if !quiet {
+                self.message = Some("Salve o documento para usar o servidor de linguagem.".into());
+            }
+            return false;
         };
         let buffer = content.editor.buffer();
         let open = lsp::OpenDocument {
@@ -52,8 +61,14 @@ impl Viewer {
             buffer,
         };
         let byte = content.editor.selection().head;
-        if let Err(message) = self.lsp.query(query, &open, byte) {
-            self.message = Some(message);
+        match self.lsp.query(query, &open, byte) {
+            Ok(()) => true,
+            Err(message) => {
+                if !quiet {
+                    self.message = Some(message);
+                }
+                false
+            }
         }
     }
 
@@ -85,6 +100,7 @@ impl Viewer {
                         self.go_to_target(&targets);
                     }
                 }
+                answer @ Answer::Completion { .. } => self.completion_answer(answer),
                 Answer::Failed { what } => {
                     self.message = Some(format!("O servidor não informou {what}."));
                 }

@@ -543,6 +543,58 @@ impl<S: TextStorage> TextEditor<S> {
         found.len()
     }
 
+    /// Troca vários trechos de uma vez, num único passo de desfazer, e põe o
+    /// cursor no fim do texto inserido pela troca `main`. Os trechos valem
+    /// para o texto atual e não podem se sobrepor; fora do texto, fora de um
+    /// limite de caractere ou sobrepostos, nada muda e a resposta é `false`.
+    pub fn replace_ranges(&mut self, edits: &[(Range<usize>, String)], main: usize) -> bool {
+        let len = self.buffer.len_bytes();
+        if main >= edits.len() {
+            return false;
+        }
+        for (range, _) in edits {
+            if range.start > range.end
+                || range.end > len
+                || self.buffer.floor_char_boundary(range.start) != range.start
+                || self.buffer.floor_char_boundary(range.end) != range.end
+            {
+                return false;
+            }
+        }
+        let mut order: Vec<usize> = (0..edits.len()).collect();
+        order.sort_by_key(|&index| (edits[index].0.start, edits[index].0.end));
+        for pair in order.windows(2) {
+            if edits[pair[0]].0.end > edits[pair[1]].0.start {
+                return false;
+            }
+        }
+        // Do fim para o começo: cada troca vale para o texto como está.
+        let mut transaction = Transaction::new();
+        let mut shift: isize = 0;
+        let mut cursor = 0;
+        for &index in &order {
+            let (range, text) = &edits[index];
+            let inserted = line_ending::normalize(text).into_owned();
+            if index == main {
+                cursor = (range.start as isize + shift) as usize + inserted.len();
+            }
+            shift += inserted.len() as isize - range.len() as isize;
+        }
+        for &index in order.iter().rev() {
+            let (range, text) = &edits[index];
+            let change = Change {
+                start: range.start,
+                removed: self.buffer.slice(range.clone()),
+                inserted: line_ending::normalize(text).into_owned(),
+            };
+            if change.removed != change.inserted {
+                transaction.push(change);
+            }
+        }
+        self.commit(transaction, Selection::cursor(cursor), EditKind::Other);
+        true
+    }
+
     /// Substitui todos os resultados numa única entrada do histórico.
     /// Devolve quantos foram substituídos.
     pub fn replace_all(&mut self, query: &str, replacement: &str, options: SearchOptions) -> usize {
