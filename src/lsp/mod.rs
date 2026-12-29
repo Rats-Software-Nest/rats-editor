@@ -33,8 +33,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Quanto esperar a resposta de `shutdown`.
+pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
 /// Quanto esperar um servidor sair sozinho depois de `exit`.
-const EXIT_GRACE: Duration = Duration::from_millis(500);
+pub const EXIT_GRACE: Duration = Duration::from_millis(500);
 
 /// Fluxos de um servidor iniciado.
 pub struct Launched {
@@ -176,12 +178,7 @@ impl Lsp {
 
     /// Nomes dos servidores em execução, em ordem.
     pub fn running(&self) -> Vec<&'static str> {
-        let mut names: Vec<_> = self
-            .servers
-            .iter()
-            .filter(|(_, server)| !matches!(server.state, State::Closed))
-            .map(|(name, _)| *name)
-            .collect();
+        let mut names: Vec<_> = self.servers.keys().copied().collect();
         names.sort_unstable();
         names
     }
@@ -211,8 +208,13 @@ impl Lsp {
         for (name, server) in &mut self.servers {
             while let Some(event) = server.connection.try_next() {
                 match event {
-                    Event::Message(message) => {
-                        if let Some((path, items)) = server.handle(message) {
+                    Event::Message(message) => match server.handle(message) {
+                        Handled::Nothing => {}
+                        Handled::Refused => {
+                            closed.push((*name, "recusou a inicialização"));
+                            break;
+                        }
+                        Handled::Diagnostics(path, items) => {
                             sync.changed = true;
                             if items.is_empty() {
                                 self.diagnostics.remove(&path);
@@ -228,23 +230,22 @@ impl Lsp {
                                 );
                             }
                         }
-                    }
-                    Event::Closed => {
-                        if !matches!(server.state, State::Closed) {
-                            server.state = State::Closed;
-                            closed.push(*name);
-                        }
-                    }
+                    },
+                    Event::Closed => closed.push((*name, "encerrou")),
                 }
             }
         }
-        for name in closed {
+        for (name, what) in closed {
             sync.changed = true;
             sync.notices.push(format!(
-                "O servidor de linguagem {name} encerrou; os diagnósticos dele foram apagados."
+                "O servidor de linguagem {name} {what}; os diagnósticos dele foram apagados."
             ));
             self.diagnostics
                 .retain(|_, published| published.server != name);
+            if let Some(server) = self.servers.remove(name) {
+                // O processo é encerrado sem segurar a interface.
+                drop(server.stop());
+            }
             // Não pede de novo nesta sessão: um servidor que cai na partida
             // cairia de novo a cada arquivo aberto.
             self.declined.insert(name);
@@ -301,7 +302,7 @@ impl Lsp {
         let launcher = self.launcher.as_ref()?;
         match launcher.launch(spec, &program, &root) {
             Ok(launched) => {
-                let server = Server::start(spec, launched, &root, self.waker.clone());
+                let server = Server::start(spec, launched, root, self.waker.clone());
                 self.servers.insert(spec.name, server);
                 None
             }
@@ -321,9 +322,17 @@ impl Lsp {
         let _ = self.authorizer.deny(id);
     }
 
-    /// Encerra os servidores com `shutdown` e `exit`.
+    /// Encerra os servidores em paralelo, com `shutdown` e `exit`, e espera
+    /// todos (no máximo [`SHUTDOWN_WAIT`] mais [`EXIT_GRACE`]).
     pub fn shutdown(&mut self) {
-        self.servers.clear();
+        let stopping: Vec<_> = self
+            .servers
+            .drain()
+            .map(|(_, server)| server.stop())
+            .collect();
+        for handle in stopping {
+            let _ = handle.join();
+        }
         self.asked.clear();
         self.authorizer.cancel_all();
     }
@@ -341,7 +350,14 @@ enum State {
     /// Esperando a resposta de `initialize` (id do pedido).
     Initializing(u64),
     Ready(Encoding),
-    Closed,
+}
+
+/// Resultado de uma mensagem do servidor.
+enum Handled {
+    Nothing,
+    /// O servidor respondeu `initialize` com erro.
+    Refused,
+    Diagnostics(PathBuf, Vec<Diagnostic>),
 }
 
 /// Documento já aberto no servidor.
@@ -355,6 +371,8 @@ struct Synced {
 
 struct Server {
     spec: &'static ServerSpec,
+    /// Raiz autorizada: só documentos dentro dela vão para o servidor.
+    root: PathBuf,
     connection: Connection,
     child: Option<Child>,
     state: State,
@@ -362,9 +380,9 @@ struct Server {
 }
 
 impl Server {
-    fn start(spec: &'static ServerSpec, launched: Launched, root: &Path, waker: Waker) -> Self {
+    fn start(spec: &'static ServerSpec, launched: Launched, root: PathBuf, waker: Waker) -> Self {
         let mut connection = Connection::new(launched.reader, launched.writer, waker);
-        let root_uri = uri::from_path(root);
+        let root_uri = uri::from_path(&root);
         let name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -389,6 +407,7 @@ impl Server {
         );
         Self {
             spec,
+            root,
             connection,
             child: launched.child,
             state: State::Initializing(id),
@@ -403,8 +422,8 @@ impl Server {
         }
     }
 
-    /// Trata uma mensagem; devolve diagnósticos publicados.
-    fn handle(&mut self, message: Incoming) -> Option<(PathBuf, Vec<Diagnostic>)> {
+    /// Trata uma mensagem do servidor.
+    fn handle(&mut self, message: Incoming) -> Handled {
         match message {
             Incoming::Response { id, result } => {
                 if self.state == State::Initializing(id) {
@@ -420,16 +439,21 @@ impl Server {
                                 server = self.spec.name,
                                 "o servidor recusou a inicialização"
                             );
-                            self.state = State::Closed;
+                            return Handled::Refused;
                         }
                     }
                 }
-                None
+                Handled::Nothing
             }
-            Incoming::Notification { method, params } => (method
-                == "textDocument/publishDiagnostics")
-                .then(|| diagnostics::parse_publish(&params))
-                .flatten(),
+            Incoming::Notification { method, params } => {
+                match (method == "textDocument/publishDiagnostics")
+                    .then(|| diagnostics::parse_publish(&params))
+                    .flatten()
+                {
+                    Some((path, items)) => Handled::Diagnostics(path, items),
+                    None => Handled::Nothing,
+                }
+            }
             Incoming::Request { id, method, params } => {
                 // O editor ainda não tem configuração por servidor: cada item
                 // pedido recebe `null`, o padrão do servidor.
@@ -443,7 +467,7 @@ impl Server {
                     Value::Null
                 };
                 self.connection.respond(id, result);
-                None
+                Handled::Nothing
             }
         }
     }
@@ -456,7 +480,9 @@ impl Server {
         let mine: Vec<_> = documents
             .iter()
             .filter_map(|document| {
+                // Arquivos fora do projeto autorizado não vão para o servidor.
                 servers::for_path(document.path)
+                    .filter(|_| document.path.starts_with(&self.root))
                     .filter(|(spec, _)| spec.name == self.spec.name)
                     .map(|(_, language)| (document, language))
             })
@@ -525,23 +551,46 @@ impl Server {
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        if matches!(self.state, State::Ready(_)) {
-            self.connection.request("shutdown", Value::Null);
-            self.connection.notify("exit", Value::Null);
-        }
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        let deadline = Instant::now() + EXIT_GRACE;
-        while Instant::now() < deadline {
-            if let Ok(Some(_)) = child.try_wait() {
-                return;
+impl Server {
+    /// Encerra numa thread própria: `shutdown`, espera a resposta, `exit`,
+    /// fecha a entrada do servidor e, se ele não sair a tempo, mata o
+    /// processo. Um servidor que ainda não respondeu `initialize` só tem a
+    /// entrada fechada.
+    fn stop(self) -> thread::JoinHandle<()> {
+        let Self {
+            mut connection,
+            child,
+            state,
+            ..
+        } = self;
+        thread::spawn(move || {
+            if matches!(state, State::Ready(_)) {
+                let id = connection.request("shutdown", Value::Null);
+                let deadline = Instant::now() + SHUTDOWN_WAIT;
+                'wait: while Instant::now() < deadline && !connection.is_closed() {
+                    while let Some(event) = connection.try_next() {
+                        if matches!(event, Event::Message(Incoming::Response { id: answered, .. }) if answered == id)
+                        {
+                            break 'wait;
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                connection.notify("exit", Value::Null);
             }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+            drop(connection);
+            let Some(mut child) = child else {
+                return;
+            };
+            let deadline = Instant::now() + EXIT_GRACE;
+            while Instant::now() < deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        })
     }
 }

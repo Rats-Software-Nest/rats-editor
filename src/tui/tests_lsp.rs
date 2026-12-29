@@ -23,6 +23,8 @@ type Log = Arc<Mutex<Vec<(String, Value)>>>;
 struct Fake {
     log: Log,
     diagnostics: Value,
+    /// Responde `initialize` com erro.
+    refuse: bool,
 }
 
 impl Launcher for Fake {
@@ -31,6 +33,7 @@ impl Launcher for Fake {
         let (from_server_read, mut from_server_write) = pipe()?;
         let log = self.log.clone();
         let diagnostics = self.diagnostics.clone();
+        let refuse = self.refuse;
         thread::spawn(move || {
             let mut reader = BufReader::new(to_server_read);
             while let Ok(Some(message)) = protocol::read_message(&mut reader) {
@@ -43,6 +46,10 @@ impl Launcher for Fake {
                 };
                 log.lock().unwrap().push((method.clone(), params.clone()));
                 let reply = match method.as_str() {
+                    "initialize" if refuse => Some(json!({
+                        "jsonrpc": "2.0", "id": id.unwrap(),
+                        "error": { "code": -32603, "message": "projeto inválido" }
+                    })),
                     "initialize" => Some(protocol::response(
                         id.unwrap(),
                         json!({ "capabilities": { "positionEncoding": "utf-8" } }),
@@ -88,12 +95,23 @@ fn viewer_with(
     permission: Permission,
     diagnostics: Value,
 ) -> (Viewer, Log) {
+    fake_viewer(fixture, mode, permission, diagnostics, false)
+}
+
+fn fake_viewer(
+    fixture: &Fixture,
+    mode: Mode,
+    permission: Permission,
+    diagnostics: Value,
+    refuse: bool,
+) -> (Viewer, Log) {
     let mut viewer = fixture.viewer(&fixture.project.path().join("src/main.rs"), mode);
     let log = Log::default();
     viewer.lsp.enable(
         Box::new(Fake {
             log: log.clone(),
             diagnostics,
+            refuse,
         }),
         permission,
     );
@@ -308,5 +326,60 @@ fn a_server_that_exits_clears_its_diagnostics() {
         lines.join("\n").contains("rust-analyzer encerrou"),
         "{}",
         lines.join("\n")
+    );
+}
+
+#[test]
+fn a_server_that_refuses_to_initialize_is_stopped_and_reported() {
+    let fixture = Fixture::new();
+    let (mut viewer, log) = fake_viewer(
+        &fixture,
+        Mode::Development,
+        Permission::Ask,
+        json!([]),
+        true,
+    );
+    start(&mut viewer);
+    until(&mut viewer, "recusa", |viewer| {
+        viewer.lsp.running().is_empty()
+    });
+    let (lines, _) = screen(&viewer, 120, 12);
+    assert!(
+        lines
+            .join("\n")
+            .contains("rust-analyzer recusou a inicialização"),
+        "{}",
+        lines.join("\n")
+    );
+    for _ in 0..3 {
+        viewer.update(Event::Tick);
+    }
+    assert!(viewer.dialog.is_none(), "não pergunta de novo");
+    assert_eq!(methods(&log), ["initialize"]);
+}
+
+#[test]
+fn files_outside_the_project_are_not_sent() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    let path = outside.path().join("fora.rs");
+    fs::write(&path, "fn segredo() {}\n").unwrap();
+    let (mut viewer, log) = viewer_with(&fixture, Mode::Development, Permission::Ask, json!([]));
+    start(&mut viewer);
+    until(&mut viewer, "didOpen", |_| {
+        !received(&log, "textDocument/didOpen").is_empty()
+    });
+    viewer.open_file(path).unwrap();
+    for _ in 0..5 {
+        viewer.update(Event::Tick);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let opened = received(&log, "textDocument/didOpen");
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert!(
+        opened[0]["textDocument"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("src/main.rs")
     );
 }

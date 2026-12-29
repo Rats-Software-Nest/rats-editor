@@ -37,8 +37,12 @@ A tabela é fixa nesta parte; a configuração por linguagem vem depois.
   poucas mensagens.
 - Pedidos do servidor recebem resposta: `workspace/configuration` com `null`
   para cada item (o padrão do servidor), os outros com `null`.
-- Ao sair, o editor manda `shutdown` e `exit`, espera 0,5 s e encerra o
-  processo se ele não saiu.
+- Ao sair, os servidores são encerrados em paralelo: `shutdown`, espera da
+  resposta (até 1 s), `exit`, entrada fechada e, se o processo não sair em
+  0,5 s, ele é morto. Um servidor que recusa `initialize` ou encerra é
+  parado da mesma forma, sem segurar a interface, e não é pedido de novo.
+- Só documentos dentro da raiz autorizada vão para o servidor: um arquivo
+  aberto fora do projeto não é enviado.
 
 ## Sincronização
 
