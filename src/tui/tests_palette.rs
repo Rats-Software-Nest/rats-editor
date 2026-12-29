@@ -82,9 +82,20 @@ fn moves_through_results_and_closes() {
     assert_eq!(viewer.interface().palette().unwrap().query(), "");
     key(&mut viewer, Key::Escape, Modifiers::default());
     assert!(viewer.interface().palette().is_none());
-    // Símbolos ainda não têm fonte de resultados.
+    // Sem servidor de linguagem, a paleta de símbolos diz por quê.
     key(&mut viewer, Key::Char('p'), ctrl());
     type_query(&mut viewer, "@x");
+    let (lines, _) = screen(&viewer, 100, 10);
+    assert!(
+        lines.join("\n").contains("Nenhum servidor de linguagem"),
+        "{}",
+        lines.join("\n")
+    );
+    // A busca no conteúdo continua indisponível.
+    type_query(&mut viewer, "");
+    key(&mut viewer, Key::Escape, Modifiers::default());
+    key(&mut viewer, Key::Char('p'), ctrl());
+    type_query(&mut viewer, "/x");
     let (lines, _) = screen(&viewer, 100, 10);
     assert!(lines.join("\n").contains("Ainda indisponível"));
 }

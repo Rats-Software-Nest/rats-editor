@@ -1025,10 +1025,14 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
         shown: if results.is_empty() { 0 } else { shown },
     });
     if results.is_empty() {
-        let text = if kind.is_supported() {
+        let symbols;
+        let text = if kind.is_external() {
+            symbols = viewer.symbols_empty_text();
+            symbols.as_str()
+        } else if kind.is_supported() {
             "Nenhum resultado."
         } else {
-            "Ainda indisponível: depende das bibliotecas de símbolos e busca."
+            "Ainda indisponível: depende da biblioteca de busca."
         };
         if first_row < frame.bottom() {
             put(

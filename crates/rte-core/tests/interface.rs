@@ -376,6 +376,8 @@ fn palette_prefixes_select_the_kind() {
         assert_eq!(ui.palette().unwrap().kind(), kind, "{query}");
     }
     assert!(!PaletteKind::Content.is_supported());
+    assert!(PaletteKind::LocalSymbols.is_supported() && PaletteKind::LocalSymbols.is_external());
+    assert!(!PaletteKind::Commands.is_external());
     assert!(PaletteKind::Commands.is_supported());
 }
 

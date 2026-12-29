@@ -52,6 +52,13 @@ pub(crate) enum Modal {
     ProjectReplace { lines: usize, files: usize },
     /// Autorizar a execução de um servidor de linguagem (N.1).
     StartServer(StartRequest),
+    /// Novo nome do símbolo sob o cursor (N.4).
+    Rename {
+        document: DocumentId,
+        revision: u64,
+        input: String,
+        error: Option<String>,
+    },
 }
 
 /// O que o desenho precisa para mostrar um diálogo.
@@ -148,6 +155,15 @@ impl Viewer {
                 selected: dialog.selected,
                 destructive: Some(0),
             },
+            Modal::Rename { input, error, .. } => DialogView {
+                title: "Renomear símbolo".into(),
+                message: "Novo nome (o servidor de linguagem troca todos os usos):".into(),
+                input: Some(input.clone()),
+                error: error.clone(),
+                buttons: vec!["Renomear", "Cancelar"],
+                selected: dialog.selected,
+                destructive: None,
+            },
             Modal::StartServer(request) => DialogView {
                 title: "Servidor de linguagem".into(),
                 message: format!(
@@ -199,7 +215,7 @@ impl Viewer {
         matches!(
             self.dialog,
             Some(DialogState {
-                kind: Modal::SaveAs { .. },
+                kind: Modal::SaveAs { .. } | Modal::Rename { .. },
                 ..
             })
         ) && chord.key == Key::Backspace
@@ -248,7 +264,9 @@ impl Viewer {
                 self.press(selected);
             }
             Key::Backspace => {
-                if let Modal::SaveAs { input, error, .. } = &mut dialog.kind {
+                if let Modal::SaveAs { input, error, .. } | Modal::Rename { input, error, .. } =
+                    &mut dialog.kind
+                {
                     input.pop();
                     *error = None;
                 }
@@ -261,7 +279,7 @@ impl Viewer {
     /// Texto digitado com um diálogo aberto: só o campo do caminho recebe.
     pub(super) fn dialog_text(&mut self, text: &str) {
         if let Some(DialogState {
-            kind: Modal::SaveAs { input, error, .. },
+            kind: Modal::SaveAs { input, error, .. } | Modal::Rename { input, error, .. },
             ..
         }) = self.dialog.as_mut()
         {
@@ -283,7 +301,10 @@ impl Viewer {
                 document, input, ..
             } => self.open_save_as(document, input),
             Modal::StartServer(request) => self.lsp.deny(request.id),
-            Modal::SaveAs { .. } | Modal::Conflict { .. } | Modal::ProjectReplace { .. } => {}
+            Modal::SaveAs { .. }
+            | Modal::Conflict { .. }
+            | Modal::ProjectReplace { .. }
+            | Modal::Rename { .. } => {}
         }
     }
 
@@ -299,6 +320,7 @@ impl Viewer {
                 self.confirm_discard(token);
             }
             (Modal::SaveAs { .. }, 0) => self.confirm_save_as(),
+            (Modal::Rename { .. }, 0) => self.confirm_rename(),
             (
                 Modal::Replace {
                     document, input, ..

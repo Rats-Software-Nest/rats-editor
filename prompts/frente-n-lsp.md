@@ -14,8 +14,10 @@ M, parte 3) espera a máquina do Beck.
    documento).
 3. **Completar código (feita):** Ctrl+Espaço e gatilhos do servidor, lista
    filtrada ao digitar, `textEdit` e `additionalTextEdits` num só desfazer.
-4. **Renomear e ações de código:** com prévia das mudanças em vários arquivos.
-5. **Símbolos `@` e `#` na paleta.**
+4. **Renomear (feito) e ações de código (pendente):** F2 aplica as trocas
+   em todos os arquivos sem gravar; os documentos modificados servem de
+   prévia (revisar e salvar, ou desfazer). Ações de código ficam pendentes.
+5. **Símbolos `@` e `#` na paleta (feito).**
 6. **Configuração por linguagem e mudanças incrementais.**
 
 ## Roteiro manual da parte 1
@@ -41,3 +43,11 @@ M, parte 3) espera a máquina do Beck.
 2. Digitar `x.co`: a lista fica com `count_ones`, `count_zeros` e outros;
    ↓ e Tab escolhem. Esc fecha sem mudar nada.
 3. Ctrl+Espaço no meio de uma palavra pede a lista à mão.
+
+## Roteiro manual da parte 4
+
+1. Em `main.rs`, cursor em `dobro`, F2, trocar por `triplo`, Enter: a barra
+   diz "Renomeado: 2 trocas em 2 arquivos" e `util.rs` aparece como aba
+   modificada. Nada foi gravado.
+2. Ctrl+P e `@`: lista `util` e `main`; Enter vai ao símbolo.
+3. Ctrl+P e `#dob`: lista `dobro` em `src/util.rs`; Enter abre e Alt+B volta.

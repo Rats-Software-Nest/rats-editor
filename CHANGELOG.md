@@ -40,6 +40,9 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente N, parte 4: renomear com F2 em todos os arquivos (sem gravar, com
+  desfazer por documento) e símbolos do documento (`@`) e do projeto (`#`) na
+  paleta.
 - Frente N, parte 3: completar código com Ctrl+Espaço e os gatilhos do
   servidor, lista filtrada ao digitar, Enter/Tab aceitam e trocas extras
   (como `use`) entram no mesmo Ctrl+Z.

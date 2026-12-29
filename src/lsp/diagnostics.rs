@@ -38,7 +38,7 @@ pub enum Severity {
 }
 
 /// Posição como o servidor mandou.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct LspPosition {
     pub line: u32,
     pub character: u32,

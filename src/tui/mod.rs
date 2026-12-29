@@ -12,8 +12,10 @@ mod find;
 pub mod keys;
 mod mouse;
 mod navigation;
+mod rename;
 mod render;
 mod search;
+mod symbols;
 pub mod text;
 
 use crate::{
@@ -138,6 +140,10 @@ pub struct Viewer {
     /// Último pedido de sugestões, e se foi feito à mão: só a resposta dele
     /// abre a lista.
     completion_wanted: Option<(u64, bool)>,
+    /// Pedido de renomear em andamento (N.4).
+    rename_wanted: Option<u64>,
+    /// Símbolos para `@` e `#` na paleta (N.4).
+    pub(crate) symbols: symbols::SymbolList,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -207,6 +213,8 @@ impl Viewer {
             jumps: Vec::new(),
             completion: None,
             completion_wanted: None,
+            rename_wanted: None,
+            symbols: symbols::SymbolList::default(),
             find: None,
             last_search: Default::default(),
             project_search: Default::default(),
@@ -448,6 +456,7 @@ impl Viewer {
             Action::NextDiagnostic => self.diagnostic_step(rte_text::Direction::Forward),
             Action::Hover => self.ask_server(lsp::Query::Hover),
             Action::Complete => self.request_completion(true),
+            Action::Rename => self.open_rename(),
             Action::Definition => self.ask_server(lsp::Query::Definition),
             Action::Back => self.jump_back(),
             Action::PreviousDiagnostic => self.diagnostic_step(rte_text::Direction::Backward),
@@ -487,8 +496,11 @@ impl Viewer {
         {
             return results.clone();
         }
-        let results =
-            std::rc::Rc::new(palette.results_with(&self.app.state, &self.commands, self.project()));
+        let results = std::rc::Rc::new(if palette.kind().is_external() {
+            self.symbol_items(palette.query().get(1..).unwrap_or_default().trim())
+        } else {
+            palette.results_with(&self.app.state, &self.commands, self.project())
+        });
         self.palette_cache
             .replace(Some((palette.query().to_owned(), results.clone())));
         results
@@ -623,6 +635,7 @@ impl Viewer {
                 self.open_file(path);
             }
             PaletteAction::GoToLine { line, column } => self.go_to(line, column),
+            PaletteAction::Symbol(index) => self.go_to_symbol(index),
             PaletteAction::SwitchKind(_) => {}
         }
     }
@@ -1263,6 +1276,7 @@ impl CoreApplication for Viewer {
         if self.app.state.lifecycle() == Lifecycle::Closed {
             return Update::Exit;
         }
+        self.sync_palette_symbols();
         let diagnostics = self.sync_lsp();
         self.interface.observe(&self.app.state);
         self.publish_title();
@@ -1313,5 +1327,7 @@ mod tests_navigation;
 mod tests_palette;
 #[cfg(test)]
 mod tests_search;
+#[cfg(test)]
+mod tests_symbols;
 #[cfg(test)]
 mod tests_window;
