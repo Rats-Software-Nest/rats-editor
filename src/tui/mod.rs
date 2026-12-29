@@ -135,8 +135,9 @@ pub struct Viewer {
     jumps: Vec<navigation::Jump>,
     /// Lista de sugestões aberta (N.3).
     pub(crate) completion: Option<completion::CompletionMenu>,
-    /// Pedido de sugestões em andamento: `true` se foi pedido à mão.
-    completion_wanted: Option<bool>,
+    /// Último pedido de sugestões, e se foi feito à mão: só a resposta dele
+    /// abre a lista.
+    completion_wanted: Option<(u64, bool)>,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -280,7 +281,7 @@ impl Viewer {
         }
         // Colagem e cliques fecham a lista de sugestões.
         if matches!(input, Input::Paste(_) | Input::Mouse { .. }) {
-            self.completion = None;
+            self.close_completion();
         }
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
@@ -316,7 +317,7 @@ impl Viewer {
                     // Tratada pelo painel de busca no projeto.
                 } else if self.find_active() && self.find_key(chord, state == KeyState::Repeat) {
                     // Tratada pela barra de busca.
-                } else if self.completion_key(chord) {
+                } else if !self.panel_focused() && self.completion_key(chord) {
                     // Tratada pela lista de sugestões.
                 } else if let Some(action) = keys::classic(chord)
                     && !(self.find_active() && keys::edits_text(&action))

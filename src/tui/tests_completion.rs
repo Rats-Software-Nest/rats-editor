@@ -210,3 +210,52 @@ fn empty_and_stale_answers() {
     }
     assert!(viewer.completion.is_none());
 }
+
+#[test]
+fn esc_before_the_answer_keeps_the_list_closed() {
+    let fixture = Fixture::new();
+    let (mut viewer, log, answers) = ready(&fixture);
+    answers
+        .lock()
+        .unwrap()
+        .insert("textDocument/completion".into(), items());
+    key(&mut viewer, Key::Char(' '), ctrl());
+    key(&mut viewer, Key::Escape, Modifiers::default());
+    until(&mut viewer, "pedido", |_| {
+        received(&log, "textDocument/completion").len() == 1
+    });
+    for _ in 0..20 {
+        viewer.update(Event::Tick);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(viewer.completion.is_none());
+}
+
+#[test]
+fn deleting_before_the_request_asks_again_and_focus_elsewhere_closes() {
+    let fixture = Fixture::new();
+    let (mut viewer, log, answers) = ready(&fixture);
+    answers
+        .lock()
+        .unwrap()
+        .insert("textDocument/completion".into(), items());
+    end_of_second_line(&mut viewer);
+    type_text(&mut viewer, " pu");
+    key(&mut viewer, Key::Char(' '), ctrl());
+    until(&mut viewer, "lista", |viewer| viewer.completion.is_some());
+    key(&mut viewer, Key::Backspace, Modifiers::default());
+    until(&mut viewer, "novo pedido", |viewer| {
+        received(&log, "textDocument/completion").len() == 2 && viewer.completion.is_some()
+    });
+    key(&mut viewer, Key::Enter, Modifiers::default());
+    assert!(
+        text_of(&viewer).contains("; push\n"),
+        "{}",
+        text_of(&viewer)
+    );
+    // Com o explorador em foco, a lista fecha e as setas voltam a ele.
+    type_text(&mut viewer, ".");
+    until(&mut viewer, "lista", |viewer| viewer.completion.is_some());
+    key(&mut viewer, Key::Char('e'), ctrl());
+    assert!(viewer.completion.is_none());
+}

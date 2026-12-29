@@ -45,20 +45,42 @@ impl Viewer {
     /// ou sugestão; o pedido de um gatilho fica em silêncio.
     pub(super) fn request_completion(&mut self, manual: bool) {
         self.hover = None;
-        if self.send_query(Query::Completion, !manual) {
-            self.completion_wanted = Some(manual);
+        if let Some(ticket) = self.send_query(Query::Completion, !manual) {
+            self.completion_wanted = Some((ticket, manual));
+        }
+    }
+
+    /// Fecha a lista e esquece o pedido em andamento.
+    pub(super) fn close_completion(&mut self) {
+        self.completion = None;
+        self.completion_wanted = None;
+    }
+
+    /// O servidor recusou o pedido de sugestões.
+    pub(super) fn completion_failed(&mut self, ticket: u64) {
+        if let Some((wanted, manual)) = self.completion_wanted
+            && wanted == ticket
+        {
+            self.completion_wanted = None;
+            if manual {
+                self.message = Some("O servidor não informou sugestões.".into());
+            }
         }
     }
 
     /// Tecla com a lista aberta. Devolve `true` se a tecla foi usada.
     pub(super) fn completion_key(&mut self, chord: Chord) -> bool {
         let Some(menu) = self.completion.as_mut() else {
+            // Esc antes da resposta cancela o pedido (e segue como Esc).
+            if chord.key == Key::Escape {
+                self.completion_wanted = None;
+            }
             return false;
         };
         let plain = !chord.modifiers.control && !chord.modifiers.alt;
         let count = menu.shown.len();
         match chord.key {
-            Key::Escape => self.completion = None,
+            Key::Escape => self.close_completion(),
             Key::Up if plain => menu.selected = (menu.selected + count - 1) % count,
             Key::Down if plain => menu.selected = (menu.selected + 1) % count,
             Key::PageUp if plain => menu.selected = menu.selected.saturating_sub(COMPLETION_ROWS),
@@ -81,6 +103,7 @@ impl Viewer {
     /// Resposta do servidor com sugestões.
     pub(super) fn completion_answer(&mut self, answer: Answer) {
         let Answer::Completion {
+            ticket,
             document,
             revision,
             byte,
@@ -90,7 +113,12 @@ impl Viewer {
         else {
             return;
         };
-        let manual = self.completion_wanted.take().unwrap_or(false);
+        // Só a resposta do último pedido vale; Esc e aceitar esquecem o pedido.
+        let manual = match self.completion_wanted {
+            Some((wanted, manual)) if wanted == ticket => manual,
+            _ => return,
+        };
+        self.completion_wanted = None;
         let Some(head) = self.typed_since(document, revision, byte) else {
             return;
         };
@@ -122,6 +150,7 @@ impl Viewer {
             return;
         };
         let still = self.app.state.active() == Some(menu.document)
+            && !self.panel_focused()
             && self.texts.get(menu.document).is_some_and(|content| {
                 let head = content.editor.selection().head;
                 content.editor.selection().is_empty()
@@ -134,7 +163,18 @@ impl Viewer {
                         .all(word_char)
             });
         if !still {
+            self.close_completion();
+            return;
+        }
+        let head = self
+            .texts
+            .get(menu.document)
+            .map_or(0, |content| content.editor.selection().head);
+        if head < menu.request {
+            // Apagou antes do ponto do pedido: as posições do servidor não
+            // valem mais; pede de novo.
             self.completion = None;
+            self.request_completion(false);
             return;
         }
         if menu.incomplete {
@@ -163,18 +203,23 @@ impl Viewer {
         let Some(menu) = self.completion.take() else {
             return;
         };
+        self.completion_wanted = None;
         let item = menu.item(menu.selected).clone();
         let Some(content) = self.texts.get(menu.document) else {
             return;
         };
         let buffer = content.editor.buffer();
         let head = content.editor.selection().head;
-        let typed = head - menu.request;
-        // As posições do servidor valem para o texto do pedido: o que vem
-        // depois do cursor de então andou com o que foi digitado.
+        let Some(typed) = head.checked_sub(menu.request) else {
+            return;
+        };
+        // As posições do servidor valem para o texto do pedido. Desde então
+        // só entraram letras de palavra no cursor de então, sem quebra de
+        // linha: só o que vem depois dele, na mesma linha, andou.
+        let line = buffer.byte_to_line(menu.request);
         let to_byte = |position: crate::lsp::diagnostics::LspPosition| {
             let byte = position.to_byte(buffer, item.encoding);
-            if byte > menu.request {
+            if position.line as usize == line && byte > menu.request {
                 byte + typed
             } else {
                 byte

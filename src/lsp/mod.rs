@@ -126,6 +126,8 @@ pub enum Answer {
     /// Sugestões para completar; `incomplete` pede um novo pedido a cada
     /// letra digitada.
     Completion {
+        /// Número devolvido por [`Lsp::query`].
+        ticket: u64,
         document: DocumentId,
         revision: u64,
         byte: usize,
@@ -133,7 +135,11 @@ pub enum Answer {
         incomplete: bool,
     },
     /// O servidor recusou o pedido.
-    Failed { what: &'static str },
+    Failed {
+        ticket: u64,
+        query: Query,
+        what: &'static str,
+    },
 }
 
 /// Lugar no código apontado pelo servidor.
@@ -202,6 +208,7 @@ impl Query {
 /// Pedido aguardando resposta.
 #[derive(Debug, Clone, Copy)]
 struct Pending {
+    ticket: u64,
     query: Query,
     document: DocumentId,
     revision: u64,
@@ -229,6 +236,8 @@ pub struct Lsp {
     declined: HashSet<&'static str>,
     diagnostics: HashMap<PathBuf, Published>,
     find_program: fn(&str) -> Option<PathBuf>,
+    /// Último número dado a um pedido.
+    tickets: u64,
 }
 
 /// Diagnósticos de um arquivo e quem os mandou.
@@ -257,6 +266,7 @@ impl Lsp {
             declined: HashSet::new(),
             diagnostics: HashMap::new(),
             find_program: servers::find_program,
+            tickets: 0,
         }
     }
 
@@ -425,16 +435,19 @@ impl Lsp {
 
     /// Pede ao servidor do documento a documentação ou a definição do que
     /// está em `byte`. A resposta chega numa sincronização seguinte, em
-    /// [`Sync::answers`]. `Err` explica por que não deu para pedir.
+    /// [`Sync::answers`], com o número devolvido aqui. `Err` explica por que
+    /// não deu para pedir.
     pub fn query(
         &mut self,
         query: Query,
         document: &OpenDocument<'_>,
         byte: usize,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let Some((spec, language)) = servers::for_path(document.path) else {
             return Err("Nenhum servidor de linguagem para este arquivo.".into());
         };
+        self.tickets += 1;
+        let ticket = self.tickets;
         let Some(server) = self.servers.get_mut(spec.name) else {
             return Err(format!("{} não está em execução.", spec.name));
         };
@@ -457,13 +470,14 @@ impl Lsp {
         server.pending.insert(
             id,
             Pending {
+                ticket,
                 query,
                 document: document.id,
                 revision: document.revision,
                 byte,
             },
         );
-        Ok(())
+        Ok(ticket)
     }
 
     /// Caracteres que pedem sugestões neste arquivo, se o servidor está pronto.
@@ -606,6 +620,8 @@ impl Server {
                     let encoding = self.encoding();
                     return Handled::Answer(match result {
                         Err(_) => Answer::Failed {
+                            ticket: pending.ticket,
+                            query: pending.query,
                             what: pending.query.what(),
                         },
                         Ok(value) => match pending.query {
@@ -624,6 +640,7 @@ impl Server {
                             Query::Completion => {
                                 let (items, incomplete) = completions(&value, encoding);
                                 Answer::Completion {
+                                    ticket: pending.ticket,
                                     document: pending.document,
                                     revision: pending.revision,
                                     byte: pending.byte,
