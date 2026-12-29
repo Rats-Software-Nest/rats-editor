@@ -16,15 +16,17 @@ use std::{
 };
 
 /// Mensagens que o servidor simulado recebeu: método e parâmetros.
-type Log = Arc<Mutex<Vec<(String, Value)>>>;
+pub(super) type Log = Arc<Mutex<Vec<(String, Value)>>>;
 
 /// Servidor simulado: aceita UTF-8, publica `diagnostics` a cada abertura e
 /// encerra a saída quando recebe `rte/sair`.
-struct Fake {
-    log: Log,
-    diagnostics: Value,
+pub(super) struct Fake {
+    pub(super) log: Log,
+    pub(super) diagnostics: Value,
     /// Responde `initialize` com erro.
-    refuse: bool,
+    pub(super) refuse: bool,
+    /// Respostas fixas por método (hover, definição).
+    pub(super) answers: Arc<Mutex<std::collections::HashMap<String, Value>>>,
 }
 
 impl Launcher for Fake {
@@ -34,6 +36,7 @@ impl Launcher for Fake {
         let log = self.log.clone();
         let diagnostics = self.diagnostics.clone();
         let refuse = self.refuse;
+        let answers = self.answers.clone();
         thread::spawn(move || {
             let mut reader = BufReader::new(to_server_read);
             while let Ok(Some(message)) = protocol::read_message(&mut reader) {
@@ -65,7 +68,13 @@ impl Launcher for Fake {
                     {
                         break;
                     }
-                    _ => None,
+                    other => answers
+                        .lock()
+                        .unwrap()
+                        .get(other)
+                        .cloned()
+                        .zip(id)
+                        .map(|(answer, id)| protocol::response(id, answer)),
                 };
                 if let Some(reply) = reply
                     && protocol::write_message(&mut from_server_write, &reply).is_err()
@@ -89,7 +98,7 @@ fn diagnostic(line: u32, start: u32, end: u32, severity: u32, message: &str) -> 
     })
 }
 
-fn viewer_with(
+pub(super) fn viewer_with(
     fixture: &Fixture,
     mode: Mode,
     permission: Permission,
@@ -112,6 +121,7 @@ fn fake_viewer(
             log: log.clone(),
             diagnostics,
             refuse,
+            answers: Default::default(),
         }),
         permission,
     );
@@ -122,7 +132,7 @@ fn fake_viewer(
 }
 
 /// Dá tiques até a condição valer, por até 5 s.
-fn until(viewer: &mut Viewer, what: &str, mut condition: impl FnMut(&Viewer) -> bool) {
+pub(super) fn until(viewer: &mut Viewer, what: &str, mut condition: impl FnMut(&Viewer) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !condition(viewer) {
         assert!(Instant::now() < deadline, "esperando: {what}");
@@ -139,7 +149,7 @@ fn methods(log: &Log) -> Vec<String> {
         .collect()
 }
 
-fn received(log: &Log, method: &str) -> Vec<Value> {
+pub(super) fn received(log: &Log, method: &str) -> Vec<Value> {
     log.lock()
         .unwrap()
         .iter()
@@ -149,7 +159,7 @@ fn received(log: &Log, method: &str) -> Vec<Value> {
 }
 
 /// Abre o pedido de autorização e escolhe "Iniciar".
-fn start(viewer: &mut Viewer) {
+pub(super) fn start(viewer: &mut Viewer) {
     viewer.update(Event::Tick);
     assert!(
         matches!(
@@ -396,6 +406,7 @@ fn a_file_outside_the_project_does_not_ask() {
             log: Log::default(),
             diagnostics: json!([]),
             refuse: false,
+            answers: Default::default(),
         }),
         Permission::Ask,
     );

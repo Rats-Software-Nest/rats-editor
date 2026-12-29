@@ -69,6 +69,9 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Ctrl+H, Alt+X, Alt+A (no painel Busca) | substituir no projeto |
 | F3, Shift+F3 | próximo e anterior resultado da última busca |
 | F8, Shift+F8 | próximo e anterior diagnóstico do servidor de linguagem |
+| Alt+K | documentação do símbolo sob o cursor (fecha na próxima tecla) |
+| F12 | ir para a definição |
+| Alt+B | voltar ao ponto de antes da definição |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 
 Atalhos de comando só valem no toque: segurar a tecla repete só digitação,
