@@ -14,7 +14,8 @@
 //! ```
 //!
 //! A configuração do usuário define tudo. A do workspace (`.rats/editor.toml`)
-//! só desliga ou religa servidores com `enabled`: programa, argumentos,
+//! só desliga servidores, com `enabled = false`: não religa um servidor que
+//! o usuário desligou, e programa, argumentos,
 //! extensões e opções mudam o que é executado (o rust-analyzer roda o comando
 //! de `check.overrideCommand`, por exemplo), e um projeto clonado não pode
 //! escolher isso. Iniciar qualquer servidor continua pedindo autorização a
@@ -150,12 +151,16 @@ fn read_server(
 ) {
     for (field, value) in table {
         let key = format!("{prefix}.{field}");
-        if field != "enabled" && source != Source::User {
-            issues.push(issue(
-                source,
-                key,
-                "só a configuração do usuário define isto; o workspace só usa enabled",
-            ));
+        if source != Source::User {
+            if field == "enabled" && value.as_bool() == Some(false) {
+                entry.enabled = Some(false);
+            } else {
+                issues.push(issue(
+                    source,
+                    key,
+                    "só a configuração do usuário define isto; o workspace só usa enabled = false",
+                ));
+            }
             continue;
         }
         let outcome = match field.as_str() {
@@ -391,20 +396,29 @@ mod tests {
             Source::User,
             "[lsp.gopls]\ncommand = \"/b/gopls\"\n",
         );
-        read(
-            &mut config,
-            Source::Workspace,
-            "[lsp.gopls]\nenabled = false\n",
-        );
-        read(
-            &mut config,
-            Source::Workspace,
-            "[lsp.gopls]\nenabled = true\n",
-        );
         let table = config.table(&mut Vec::new());
         let (spec, _) = table.for_path(Path::new("x.go")).unwrap();
         assert_eq!(spec.program, "/b/gopls");
         assert_eq!(spec.args, ["-rpc.trace"]);
+    }
+
+    #[test]
+    fn the_workspace_cannot_turn_a_server_back_on() {
+        let mut config = LspConfig::default();
+        read(&mut config, Source::User, "[lsp.gopls]\nenabled = false\n");
+        let issues = read(
+            &mut config,
+            Source::Workspace,
+            "[lsp.gopls]\nenabled = true\n",
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].key, "lsp.gopls.enabled");
+        assert!(
+            config
+                .table(&mut Vec::new())
+                .for_path(Path::new("x.go"))
+                .is_none()
+        );
     }
 
     #[test]

@@ -49,7 +49,8 @@ languages = { lua = "lua" }        # extensão = languageId
   `rats-editor/config.toml` e `.rats/editor.toml`), campo a campo: o último
   arquivo vence. Ela não passa pelo registro de chaves de `rte-core`, porque
   nomes e opções são livres (`lsp::config`).
-- **O workspace só usa `enabled`.** Programa, argumentos, extensões e opções
+- **O workspace só desliga servidores** (`enabled = false`); ele não religa
+  um servidor que o usuário desligou. Programa, argumentos, extensões e opções
   decidem o que roda (o `check.overrideCommand` do rust-analyzer executa um
   comando, por exemplo), e um projeto clonado não pode escolher isso. O resto
   vindo do workspace é ignorado e registrado. Como `security.*`, só a

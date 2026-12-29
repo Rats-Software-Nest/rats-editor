@@ -93,4 +93,4 @@ nesta etapa.
 
 A seção `[lsp]` dos mesmos arquivos configura os servidores de linguagem e
 não passa pelo registro de chaves: veja [Servidores de linguagem](lsp.md). O
-workspace só liga e desliga servidores.
+workspace só desliga servidores.

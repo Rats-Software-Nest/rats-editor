@@ -44,7 +44,7 @@
   (nome do `PATH` ou caminho absoluto), argumentos, extensões, `settings`
   (respostas a `workspace/configuration` e `didChangeConfiguration`) e
   `initialization-options`; desligar servidores e acrescentar novos. O
-  workspace só liga e desliga servidores; valores inválidos são registrados e
+  workspace só desliga servidores; valores inválidos são registrados e
   ignorados.
 - Frente N, parte 4: renomear com F2 em todos os arquivos (sem gravar, com
   desfazer por documento) e símbolos do documento (`@`) e do projeto (`#`) na

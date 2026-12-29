@@ -21,7 +21,7 @@ M, parte 3) espera a máquina do Beck.
 6. **Configuração por servidor (feita) e mudanças incrementais
    (pendente):** seção `[lsp]` com `command`, `args`, `languages`,
    `settings`, `initialization-options` e `enabled`; o workspace só usa
-   `enabled`. A sincronização continua com o texto inteiro.
+   `enabled = false`. A sincronização continua com o texto inteiro.
 
 ## Roteiro manual da parte 1
 
