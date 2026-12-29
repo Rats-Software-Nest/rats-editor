@@ -125,7 +125,9 @@ pub fn run(mut viewer: Viewer) -> io::Result<()> {
     let fallbacks = fallback::load(&family.regular);
     let fallback_fonts: Vec<&[u8]> = fallbacks.iter().map(Vec::as_slice).collect();
     let capacity = NonZeroUsize::new(16).expect("capacidade positiva");
-    let (runtime, _sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
+    let waker = viewer.lsp.waker();
+    let (runtime, sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
+    waker.set(sender);
     rats_wgpu::run_with_resources(
         runtime,
         rats_wgpu::Options {

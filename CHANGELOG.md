@@ -40,6 +40,12 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente N, parte 1: cliente LSP (JSON-RPC próprio sobre `serde_json`) para
+  rust-analyzer, pyright, typescript-language-server, gopls e clangd, iniciado
+  com autorização a cada execução nos modos com diagnósticos; documentos
+  sincronizados (abrir, mudar, salvar, fechar), colunas em UTF-8 ou UTF-16, e
+  diagnósticos sublinhados, contados na barra de status, mostrados sob o cursor
+  e percorridos com F8/Shift+F8.
 - Frente M, parte 2: título da janela com o documento ativo e o estado,
   fontes de reserva pelo fontconfig (ideogramas e símbolos), atalho
   `.desktop`, ícone e `scripts/install-desktop.sh`.

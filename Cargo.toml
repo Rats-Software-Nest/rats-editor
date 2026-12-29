@@ -44,6 +44,7 @@ rats-theme = { git = "https://github.com/Rats-Software-Nest/rats-theme", rev = "
 # Janela (Frente M): mesma revisão que o rats-term usa.
 rats-wgpu = { git = "https://github.com/Rats-Software-Nest/rats-wgpu", rev = "84e28c4aae1f8f8afaff9ff94d24f6326c70a3ab", version = "0.1.0" }
 ttf-parser = "0.25"
+serde_json = "1"
 rats-widgets = { git = "https://github.com/Rats-Software-Nest/rats-widgets", rev = "a2b58dc2177bd77260ce01de32e251c13bda991a", version = "0.1.0" }
 ignore = "0.4.35"
 tracing = "0.1.41"

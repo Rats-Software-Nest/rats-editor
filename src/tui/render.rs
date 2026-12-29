@@ -9,6 +9,7 @@ use super::{
     text,
 };
 use crate::highlight::Highlighter;
+use crate::lsp::diagnostics::Severity;
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -186,6 +187,17 @@ fn notice(viewer: &Viewer) -> Option<(String, Level)> {
         .items()
         .last()
         .map(|notification| (notification.message.clone(), notification.level))
+        // Sem outro aviso, o diagnóstico sob o cursor (N.1).
+        .or_else(|| {
+            viewer.diagnostic_at_cursor().map(|(severity, text)| {
+                let level = match severity {
+                    Severity::Error => Level::Error,
+                    Severity::Warning => Level::Warning,
+                    Severity::Information | Severity::Hint => Level::Info,
+                };
+                (text, level)
+            })
+        })
 }
 
 fn draw_tabs(viewer: &Viewer, tabs: &[Tab], area: Rect, buffer: &mut Buffer) {
@@ -388,6 +400,8 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
     });
 
     let selection_style = Style::default().bg(ui(theme, "selection"));
+    // Diagnósticos do servidor de linguagem (N.1).
+    let diagnostics = viewer.active_diagnostics();
     // Ocorrências da busca nas linhas visíveis (L.1).
     let found = viewer
         .find
@@ -463,6 +477,19 @@ fn draw_text(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16, u
             {
                 style = style.fg(color);
             }
+            if let Some(severity) = diagnostics
+                .iter()
+                .filter(|(range, _)| range.contains(&byte))
+                .map(|(_, item)| item.severity)
+                .min()
+            {
+                style = style.add_modifier(Modifier::UNDERLINED);
+                match severity {
+                    Severity::Error => style = style.fg(ui(theme, "error")),
+                    Severity::Warning => style = style.fg(ui(theme, "warning")),
+                    Severity::Information | Severity::Hint => {}
+                }
+            }
             if found.iter().any(|range| range.contains(&byte)) {
                 style = style
                     .bg(ui(theme, "overlay"))
@@ -518,6 +545,9 @@ fn draw_status(viewer: &Viewer, area: Rect, buffer: &mut Buffer) {
         });
     if let Some(position) = &position {
         right.insert(0, position.clone());
+    }
+    if let Some(counts) = viewer.diagnostic_counts() {
+        right.insert(0, counts);
     }
     if let Some(language) = state.active().and_then(|id| {
         viewer

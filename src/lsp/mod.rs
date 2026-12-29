@@ -1,0 +1,547 @@
+//! Cliente de servidores de linguagem (Frente N, parte 1: diagnósticos).
+//!
+//! O editor inicia um servidor por linguagem (rust-analyzer, pyright…) quando
+//! um arquivo dela é aberto num projeto, no modo que tem a ferramenta de
+//! diagnósticos, e só depois de o usuário autorizar aquela execução
+//! (`security.external-processes`). Os documentos abertos são sincronizados
+//! com o servidor (texto inteiro a cada revisão) e os diagnósticos que ele
+//! publica ficam guardados por caminho.
+
+pub mod client;
+pub mod diagnostics;
+pub mod protocol;
+pub mod servers;
+pub mod uri;
+
+use client::{Connection, Event, Waker};
+use diagnostics::{Diagnostic, Encoding};
+use protocol::Incoming;
+use rte_core::{
+    app::{DocumentId, store::FileStamp},
+    config::Permission,
+    security::{Authorization, AuthorizationId, Authorizer, ExternalOperation, OperationKind},
+};
+use rte_text::Buffer;
+use serde_json::{Value, json};
+use servers::ServerSpec;
+use std::{
+    collections::{HashMap, HashSet},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Quanto esperar um servidor sair sozinho depois de `exit`.
+const EXIT_GRACE: Duration = Duration::from_millis(500);
+
+/// Fluxos de um servidor iniciado.
+pub struct Launched {
+    pub reader: Box<dyn Read + Send>,
+    pub writer: Box<dyn Write + Send>,
+    pub child: Option<Child>,
+}
+
+/// Inicia o processo de um servidor. Os testes trocam por um servidor
+/// simulado.
+pub trait Launcher {
+    fn launch(&self, spec: &ServerSpec, program: &Path, root: &Path) -> io::Result<Launched>;
+}
+
+/// Inicia o programa com stdin e stdout ligados ao editor. A saída de erro
+/// é descartada: ela pode trazer caminhos e trechos do projeto.
+pub struct ProcessLauncher;
+
+impl Launcher for ProcessLauncher {
+    fn launch(&self, spec: &ServerSpec, program: &Path, root: &Path) -> io::Result<Launched> {
+        let mut child = Command::new(program)
+            .args(spec.args)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let (Some(writer), Some(reader)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            return Err(io::Error::other("servidor sem stdin ou stdout"));
+        };
+        Ok(Launched {
+            reader: Box::new(reader),
+            writer: Box::new(writer),
+            child: Some(child),
+        })
+    }
+}
+
+/// Documento aberto no editor, como o cliente o vê.
+pub struct OpenDocument<'a> {
+    pub id: DocumentId,
+    pub path: &'a Path,
+    pub revision: u64,
+    pub stamp: Option<FileStamp>,
+    pub buffer: &'a Buffer,
+}
+
+/// Pedido de autorização que a interface precisa mostrar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartRequest {
+    pub id: AuthorizationId,
+    pub server: &'static str,
+    pub program: PathBuf,
+}
+
+/// O que mudou numa sincronização.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Sync {
+    /// Novo pedido de autorização para mostrar.
+    pub ask: Option<StartRequest>,
+    /// Avisos para a barra (servidor encerrou, não instalado…).
+    pub notices: Vec<String>,
+    /// Diagnósticos ou estado dos servidores mudaram: redesenhar.
+    pub changed: bool,
+}
+
+/// Contexto de uma sincronização.
+pub struct Context<'a> {
+    pub root: Option<&'a Path>,
+    /// O modo atual tem a ferramenta de diagnósticos.
+    pub may_start: bool,
+    /// Nenhum diálogo aberto: dá para pedir autorização agora.
+    pub may_ask: bool,
+    pub documents: Vec<OpenDocument<'a>>,
+}
+
+/// Servidores e diagnósticos do editor.
+pub struct Lsp {
+    launcher: Option<Box<dyn Launcher>>,
+    waker: Waker,
+    authorizer: Authorizer,
+    servers: HashMap<&'static str, Server>,
+    asked: HashMap<AuthorizationId, (&'static ServerSpec, PathBuf)>,
+    /// Servidores que não serão pedidos de novo nesta sessão.
+    declined: HashSet<&'static str>,
+    diagnostics: HashMap<PathBuf, Published>,
+    find_program: fn(&str) -> Option<PathBuf>,
+}
+
+/// Diagnósticos de um arquivo e quem os mandou.
+#[derive(Debug, Clone)]
+pub struct Published {
+    pub server: &'static str,
+    pub encoding: Encoding,
+    pub items: Vec<Diagnostic>,
+}
+
+impl Default for Lsp {
+    fn default() -> Self {
+        Self::disabled()
+    }
+}
+
+impl Lsp {
+    /// Sem servidores: o estado dos testes e do terminal até `enable`.
+    pub fn disabled() -> Self {
+        Self {
+            launcher: None,
+            waker: Waker::default(),
+            authorizer: Authorizer::new(Permission::Deny),
+            servers: HashMap::new(),
+            asked: HashMap::new(),
+            declined: HashSet::new(),
+            diagnostics: HashMap::new(),
+            find_program: servers::find_program,
+        }
+    }
+
+    /// Liga o cliente com a permissão de `security.external-processes`.
+    pub fn enable(&mut self, launcher: Box<dyn Launcher>, processes: Permission) {
+        self.launcher = Some(launcher);
+        self.authorizer = Authorizer::new(processes);
+    }
+
+    /// Troca a busca de programas no `PATH` (testes).
+    pub fn set_program_finder(&mut self, find: fn(&str) -> Option<PathBuf>) {
+        self.find_program = find;
+    }
+
+    pub fn waker(&self) -> Waker {
+        self.waker.clone()
+    }
+
+    /// Diagnósticos de um arquivo.
+    pub fn diagnostics(&self, path: &Path) -> Option<&Published> {
+        self.diagnostics.get(path)
+    }
+
+    /// Nomes dos servidores em execução, em ordem.
+    pub fn running(&self) -> Vec<&'static str> {
+        let mut names: Vec<_> = self
+            .servers
+            .iter()
+            .filter(|(_, server)| !matches!(server.state, State::Closed))
+            .map(|(name, _)| *name)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// Processa o que os servidores mandaram e sincroniza os documentos.
+    pub fn sync(&mut self, context: Context<'_>) -> Sync {
+        let mut sync = Sync::default();
+        if self.launcher.is_none() {
+            return sync;
+        }
+        self.receive(&mut sync);
+        for server in self.servers.values_mut() {
+            server.sync_documents(&context.documents);
+        }
+        if let Some(root) = context.root
+            && context.may_start
+            && context.may_ask
+            && self.asked.is_empty()
+        {
+            self.maybe_ask(root, &context.documents, &mut sync);
+        }
+        sync
+    }
+
+    fn receive(&mut self, sync: &mut Sync) {
+        let mut closed = Vec::new();
+        for (name, server) in &mut self.servers {
+            while let Some(event) = server.connection.try_next() {
+                match event {
+                    Event::Message(message) => {
+                        if let Some((path, items)) = server.handle(message) {
+                            sync.changed = true;
+                            if items.is_empty() {
+                                self.diagnostics.remove(&path);
+                            } else {
+                                let encoding = server.encoding();
+                                self.diagnostics.insert(
+                                    path,
+                                    Published {
+                                        server: name,
+                                        encoding,
+                                        items,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    Event::Closed => {
+                        if !matches!(server.state, State::Closed) {
+                            server.state = State::Closed;
+                            closed.push(*name);
+                        }
+                    }
+                }
+            }
+        }
+        for name in closed {
+            sync.changed = true;
+            sync.notices.push(format!(
+                "O servidor de linguagem {name} encerrou; os diagnósticos dele foram apagados."
+            ));
+            self.diagnostics
+                .retain(|_, published| published.server != name);
+            // Não pede de novo nesta sessão: um servidor que cai na partida
+            // cairia de novo a cada arquivo aberto.
+            self.declined.insert(name);
+        }
+    }
+
+    fn maybe_ask(&mut self, root: &Path, documents: &[OpenDocument<'_>], sync: &mut Sync) {
+        for document in documents {
+            let Some((spec, language)) = servers::for_path(document.path) else {
+                continue;
+            };
+            if self.servers.contains_key(spec.name) || self.declined.contains(spec.name) {
+                continue;
+            }
+            let Some(program) = (self.find_program)(spec.program) else {
+                self.declined.insert(spec.name);
+                sync.notices.push(format!(
+                    "{} não está instalado: sem diagnósticos para {language}.",
+                    spec.program
+                ));
+                continue;
+            };
+            let operation = ExternalOperation {
+                kind: OperationKind::Process,
+                target: program.display().to_string(),
+                purpose: format!("diagnósticos de {language} em {}", root.display()),
+            };
+            match self.authorizer.request(operation) {
+                Authorization::Denied => {
+                    self.declined.insert(spec.name);
+                    sync.notices.push(format!(
+                        "{} não foi iniciado: security.external-processes está em \"deny\".",
+                        spec.name
+                    ));
+                }
+                Authorization::Pending(id) => {
+                    self.asked.insert(id, (spec, root.to_path_buf()));
+                    sync.ask = Some(StartRequest {
+                        id,
+                        server: spec.name,
+                        program,
+                    });
+                    return;
+                }
+            }
+        }
+    }
+
+    /// O usuário autorizou iniciar o servidor. Devolve um aviso de falha.
+    pub fn grant(&mut self, id: AuthorizationId) -> Option<String> {
+        let (spec, root) = self.asked.remove(&id)?;
+        let grant = self.authorizer.grant(id).ok()?;
+        let program = PathBuf::from(grant.consume().target);
+        let launcher = self.launcher.as_ref()?;
+        match launcher.launch(spec, &program, &root) {
+            Ok(launched) => {
+                let server = Server::start(spec, launched, &root, self.waker.clone());
+                self.servers.insert(spec.name, server);
+                None
+            }
+            Err(error) => {
+                self.declined.insert(spec.name);
+                tracing::warn!(event = "lsp.start-failed", server = spec.name, kind = ?error.kind(), "falha ao iniciar o servidor de linguagem");
+                Some(format!("Não foi possível iniciar {}.", spec.name))
+            }
+        }
+    }
+
+    /// O usuário recusou: não pergunta de novo nesta sessão.
+    pub fn deny(&mut self, id: AuthorizationId) {
+        if let Some((spec, _)) = self.asked.remove(&id) {
+            self.declined.insert(spec.name);
+        }
+        let _ = self.authorizer.deny(id);
+    }
+
+    /// Encerra os servidores com `shutdown` e `exit`.
+    pub fn shutdown(&mut self) {
+        self.servers.clear();
+        self.asked.clear();
+        self.authorizer.cancel_all();
+    }
+}
+
+impl Drop for Lsp {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Estado da conexão com um servidor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Esperando a resposta de `initialize` (id do pedido).
+    Initializing(u64),
+    Ready(Encoding),
+    Closed,
+}
+
+/// Documento já aberto no servidor.
+#[derive(Debug, Clone)]
+struct Synced {
+    path: PathBuf,
+    version: i32,
+    revision: u64,
+    stamp: Option<FileStamp>,
+}
+
+struct Server {
+    spec: &'static ServerSpec,
+    connection: Connection,
+    child: Option<Child>,
+    state: State,
+    documents: HashMap<DocumentId, Synced>,
+}
+
+impl Server {
+    fn start(spec: &'static ServerSpec, launched: Launched, root: &Path, waker: Waker) -> Self {
+        let mut connection = Connection::new(launched.reader, launched.writer, waker);
+        let root_uri = uri::from_path(root);
+        let name = root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string());
+        let id = connection.request(
+            "initialize",
+            json!({
+                "processId": std::process::id(),
+                "clientInfo": { "name": "rte", "version": env!("CARGO_PKG_VERSION") },
+                "rootUri": root_uri,
+                "workspaceFolders": [{ "uri": root_uri, "name": name }],
+                "capabilities": {
+                    "general": { "positionEncodings": ["utf-8", "utf-16"] },
+                    "textDocument": {
+                        "synchronization": { "didSave": true, "dynamicRegistration": false },
+                        "publishDiagnostics": { "relatedInformation": false, "versionSupport": false }
+                    },
+                    "window": { "workDoneProgress": false },
+                    "workspace": { "workspaceFolders": true, "configuration": true }
+                }
+            }),
+        );
+        Self {
+            spec,
+            connection,
+            child: launched.child,
+            state: State::Initializing(id),
+            documents: HashMap::new(),
+        }
+    }
+
+    fn encoding(&self) -> Encoding {
+        match self.state {
+            State::Ready(encoding) => encoding,
+            _ => Encoding::default(),
+        }
+    }
+
+    /// Trata uma mensagem; devolve diagnósticos publicados.
+    fn handle(&mut self, message: Incoming) -> Option<(PathBuf, Vec<Diagnostic>)> {
+        match message {
+            Incoming::Response { id, result } => {
+                if self.state == State::Initializing(id) {
+                    match result {
+                        Ok(value) => {
+                            let capabilities = value.get("capabilities").unwrap_or(&Value::Null);
+                            self.state = State::Ready(Encoding::negotiated(capabilities));
+                            self.connection.notify("initialized", json!({}));
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                event = "lsp.initialize-failed",
+                                server = self.spec.name,
+                                "o servidor recusou a inicialização"
+                            );
+                            self.state = State::Closed;
+                        }
+                    }
+                }
+                None
+            }
+            Incoming::Notification { method, params } => (method
+                == "textDocument/publishDiagnostics")
+                .then(|| diagnostics::parse_publish(&params))
+                .flatten(),
+            Incoming::Request { id, method, params } => {
+                // O editor ainda não tem configuração por servidor: cada item
+                // pedido recebe `null`, o padrão do servidor.
+                let result = if method == "workspace/configuration" {
+                    let count = params
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    Value::Array(vec![Value::Null; count])
+                } else {
+                    Value::Null
+                };
+                self.connection.respond(id, result);
+                None
+            }
+        }
+    }
+
+    /// Abre, atualiza, salva e fecha documentos no servidor.
+    fn sync_documents(&mut self, documents: &[OpenDocument<'_>]) {
+        if !matches!(self.state, State::Ready(_)) {
+            return;
+        }
+        let mine: Vec<_> = documents
+            .iter()
+            .filter_map(|document| {
+                servers::for_path(document.path)
+                    .filter(|(spec, _)| spec.name == self.spec.name)
+                    .map(|(_, language)| (document, language))
+            })
+            .collect();
+        let gone: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(id, synced)| {
+                !mine
+                    .iter()
+                    .any(|(document, _)| document.id == **id && document.path == synced.path)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            if let Some(synced) = self.documents.remove(&id) {
+                self.connection.notify(
+                    "textDocument/didClose",
+                    json!({ "textDocument": { "uri": uri::from_path(&synced.path) } }),
+                );
+            }
+        }
+        for (document, language) in mine {
+            let uri = uri::from_path(document.path);
+            match self.documents.get_mut(&document.id) {
+                None => {
+                    self.connection.notify(
+                        "textDocument/didOpen",
+                        json!({ "textDocument": {
+                            "uri": uri, "languageId": language, "version": 1,
+                            "text": document.buffer.text()
+                        } }),
+                    );
+                    self.documents.insert(
+                        document.id,
+                        Synced {
+                            path: document.path.to_path_buf(),
+                            version: 1,
+                            revision: document.revision,
+                            stamp: document.stamp,
+                        },
+                    );
+                }
+                Some(synced) => {
+                    if synced.revision != document.revision {
+                        synced.version += 1;
+                        synced.revision = document.revision;
+                        self.connection.notify(
+                            "textDocument/didChange",
+                            json!({
+                                "textDocument": { "uri": uri, "version": synced.version },
+                                "contentChanges": [{ "text": document.buffer.text() }]
+                            }),
+                        );
+                    }
+                    if synced.stamp != document.stamp {
+                        synced.stamp = document.stamp;
+                        self.connection.notify(
+                            "textDocument/didSave",
+                            json!({ "textDocument": { "uri": uri } }),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if matches!(self.state, State::Ready(_)) {
+            self.connection.request("shutdown", Value::Null);
+            self.connection.notify("exit", Value::Null);
+        }
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let deadline = Instant::now() + EXIT_GRACE;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}

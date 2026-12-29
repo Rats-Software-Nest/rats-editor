@@ -63,6 +63,9 @@ pub enum Action {
     Replace,
     FindNext,
     FindPrevious,
+    /// F8 e Shift+F8: próximo e anterior diagnóstico (N.1).
+    NextDiagnostic,
+    PreviousDiagnostic,
     /// Busca no projeto (L.3): mostra o painel Busca.
     ProjectSearch,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
@@ -115,6 +118,8 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Char('h'), true, false) => Some(Action::Replace),
         (Key::Function(3), false, false) if shift => Some(Action::FindPrevious),
         (Key::Function(3), false, false) => Some(Action::FindNext),
+        (Key::Function(8), false, false) if shift => Some(Action::PreviousDiagnostic),
+        (Key::Function(8), false, false) => Some(Action::NextDiagnostic),
         (Key::Char('n'), true, false) => Some(Action::NewDocument),
         (Key::Char('r'), true, false) => Some(Action::Reload),
         (Key::Char('k'), true, false) => Some(Action::KeepMine),
