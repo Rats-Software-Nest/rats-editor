@@ -264,6 +264,13 @@ impl Viewer {
     }
 
     fn handle(&mut self, input: Input) -> Update {
+        // Texto, colagem e cliques também fecham a caixa do hover.
+        if matches!(
+            input,
+            Input::Text(_) | Input::Paste(_) | Input::Mouse { .. }
+        ) {
+            self.hover = None;
+        }
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
                 // A janela manda o texto de Alt+letra (para o AltGr); a letra

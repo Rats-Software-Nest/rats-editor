@@ -171,3 +171,82 @@ fn explains_when_there_is_no_server() {
         Some("rust-analyzer não está em execução.")
     );
 }
+
+#[test]
+fn late_answers_after_moving_the_cursor_are_dropped() {
+    let fixture = Fixture::new();
+    let (mut viewer, log, answers) = ready(&fixture);
+    answers
+        .lock()
+        .unwrap()
+        .insert("textDocument/hover".into(), json!({ "contents": "main" }));
+    let main = viewer.app.state.active().unwrap();
+    let other = fixture.project.path().join("src/lib.rs");
+    fs::write(&other, "pub fn ajuda() {}\n").unwrap();
+    answers.lock().unwrap().insert(
+        "textDocument/definition".into(),
+        json!({
+            "uri": crate::lsp::uri::from_path(&other),
+            "range": { "start": { "line": 0, "character": 7 }, "end": { "line": 0, "character": 12 } }
+        }),
+    );
+    key(&mut viewer, Key::Char('k'), alt());
+    key(&mut viewer, Key::Function(12), Modifiers::default());
+    // O cursor anda antes de as respostas chegarem.
+    key(&mut viewer, Key::Right, Modifiers::default());
+    until(&mut viewer, "pedidos", |_| {
+        received(&log, "textDocument/definition").len() == 1
+    });
+    for _ in 0..20 {
+        viewer.update(Event::Tick);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(viewer.hover.is_none());
+    assert_eq!(viewer.app.state.active(), Some(main));
+}
+
+#[test]
+fn a_query_after_save_as_reopens_the_new_path_first() {
+    let fixture = Fixture::new();
+    let (mut viewer, log, answers) = ready(&fixture);
+    answers
+        .lock()
+        .unwrap()
+        .insert("textDocument/hover".into(), json!({ "contents": "main" }));
+    let id = viewer.app.state.active().unwrap();
+    let renamed = fixture.project.path().join("src/novo.rs");
+    viewer
+        .texts
+        .save_as(
+            &mut viewer.app.state,
+            &mut viewer.store,
+            id,
+            renamed.clone(),
+        )
+        .unwrap();
+    key(&mut viewer, Key::Char('k'), alt());
+    until(&mut viewer, "hover", |viewer| viewer.hover.is_some());
+    let order: Vec<(String, String)> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(method, params)| {
+            let uri = params["textDocument"]["uri"].as_str()?;
+            Some((method.clone(), uri.rsplit('/').next()?.to_owned()))
+        })
+        .collect();
+    let new_open = order
+        .iter()
+        .position(|entry| *entry == ("textDocument/didOpen".into(), "novo.rs".into()))
+        .expect("didOpen do caminho novo");
+    let close = order
+        .iter()
+        .position(|entry| *entry == ("textDocument/didClose".into(), "main.rs".into()))
+        .expect("didClose do caminho antigo");
+    let hover = order
+        .iter()
+        .position(|entry| entry.0 == "textDocument/hover")
+        .unwrap();
+    assert!(close < new_open && new_open < hover, "{order:?}");
+    assert_eq!(order[hover].1, "novo.rs");
+}

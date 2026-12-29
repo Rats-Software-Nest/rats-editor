@@ -64,16 +64,10 @@ impl Viewer {
                 Answer::Hover {
                     document,
                     revision,
+                    byte,
                     text,
                 } => {
-                    // A resposta só vale para o texto e o documento em que foi
-                    // pedida.
-                    let current = self.app.state.active() == Some(document)
-                        && self
-                            .texts
-                            .get(document)
-                            .is_some_and(|content| content.editor.buffer().revision() == revision);
-                    if !current {
+                    if !self.still_at(document, revision, byte) {
                         continue;
                     }
                     match text {
@@ -81,8 +75,13 @@ impl Viewer {
                         None => self.message = Some("Nenhuma informação aqui.".into()),
                     }
                 }
-                Answer::Definition { document, targets } => {
-                    if self.app.state.active() == Some(document) {
+                Answer::Definition {
+                    document,
+                    revision,
+                    byte,
+                    targets,
+                } => {
+                    if self.still_at(document, revision, byte) {
                         self.go_to_target(&targets);
                     }
                 }
@@ -91,6 +90,16 @@ impl Viewer {
                 }
             }
         }
+    }
+
+    /// A resposta só vale se o documento ainda está ativo, sem edição, e o
+    /// cursor não saiu de onde o pedido foi feito.
+    fn still_at(&self, document: DocumentId, revision: u64, byte: usize) -> bool {
+        self.app.state.active() == Some(document)
+            && self.texts.get(document).is_some_and(|content| {
+                content.editor.buffer().revision() == revision
+                    && content.editor.selection().head == byte
+            })
     }
 
     fn go_to_target(&mut self, targets: &[Target]) {

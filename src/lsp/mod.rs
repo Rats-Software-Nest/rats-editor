@@ -113,10 +113,14 @@ pub enum Answer {
     Hover {
         document: DocumentId,
         revision: u64,
+        /// Byte do cursor quando o pedido foi feito.
+        byte: usize,
         text: Option<String>,
     },
     Definition {
         document: DocumentId,
+        revision: u64,
+        byte: usize,
         targets: Vec<Target>,
     },
     /// O servidor recusou o pedido.
@@ -161,6 +165,7 @@ struct Pending {
     query: Query,
     document: DocumentId,
     revision: u64,
+    byte: usize,
 }
 
 /// Contexto de uma sincronização.
@@ -415,6 +420,7 @@ impl Lsp {
                 query,
                 document: document.id,
                 revision: document.revision,
+                byte,
             },
         );
         Ok(())
@@ -545,10 +551,13 @@ impl Server {
                             Query::Hover => Answer::Hover {
                                 document: pending.document,
                                 revision: pending.revision,
+                                byte: pending.byte,
                                 text: hover_text(&value),
                             },
                             Query::Definition => Answer::Definition {
                                 document: pending.document,
+                                revision: pending.revision,
+                                byte: pending.byte,
                                 targets: targets(&value, encoding),
                             },
                         },
@@ -640,6 +649,17 @@ impl Server {
 
     /// Abre ou atualiza um documento no servidor.
     fn sync_document(&mut self, document: &OpenDocument<'_>, language: &str) {
+        // Documento salvo com outro nome: fecha o caminho antigo e abre o novo.
+        if let Some(synced) = self.documents.get(&document.id)
+            && synced.path != document.path
+        {
+            let old = uri::from_path(&synced.path);
+            self.documents.remove(&document.id);
+            self.connection.notify(
+                "textDocument/didClose",
+                json!({ "textDocument": { "uri": old } }),
+            );
+        }
         let uri = uri::from_path(document.path);
         match self.documents.get_mut(&document.id) {
             None => {
