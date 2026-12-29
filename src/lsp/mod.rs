@@ -253,7 +253,11 @@ impl Lsp {
     }
 
     fn maybe_ask(&mut self, root: &Path, documents: &[OpenDocument<'_>], sync: &mut Sync) {
-        for document in documents {
+        // Só arquivos do projeto pedem servidor: os de fora não seriam enviados.
+        for document in documents
+            .iter()
+            .filter(|document| document.path.starts_with(root))
+        {
             let Some((spec, language)) = servers::for_path(document.path) else {
                 continue;
             };

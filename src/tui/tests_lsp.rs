@@ -383,3 +383,26 @@ fn files_outside_the_project_are_not_sent() {
             .ends_with("src/main.rs")
     );
 }
+
+#[test]
+fn a_file_outside_the_project_does_not_ask() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    let path = outside.path().join("fora.rs");
+    fs::write(&path, "fn segredo() {}\n").unwrap();
+    let mut viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Development);
+    viewer.lsp.enable(
+        Box::new(Fake {
+            log: Log::default(),
+            diagnostics: json!([]),
+            refuse: false,
+        }),
+        Permission::Ask,
+    );
+    viewer
+        .lsp
+        .set_program_finder(|_| Some(PathBuf::from("/usr/bin/rust-analyzer")));
+    viewer.open_file(path).unwrap();
+    viewer.update(Event::Tick);
+    assert!(viewer.dialog.is_none());
+}
