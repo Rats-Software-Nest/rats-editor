@@ -43,9 +43,7 @@ impl Viewer {
     /// aviso. Devolve o número do pedido, se ele saiu.
     pub(super) fn send_query(&mut self, query: Query, quiet: bool) -> Option<u64> {
         let state = &self.app.state;
-        let Some(document) = state.active_document() else {
-            return None;
-        };
+        let document = state.active_document()?;
         let (Some(path), Some(content)) = (document.path(), self.texts.get(document.id())) else {
             if !quiet {
                 self.message = Some("Salve o documento para usar o servidor de linguagem.".into());
