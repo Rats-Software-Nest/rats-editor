@@ -18,7 +18,10 @@ M, parte 3) espera a máquina do Beck.
    em todos os arquivos sem gravar; os documentos modificados servem de
    prévia (revisar e salvar, ou desfazer). Ações de código ficam pendentes.
 5. **Símbolos `@` e `#` na paleta (feito).**
-6. **Configuração por linguagem e mudanças incrementais.**
+6. **Configuração por servidor (feita) e mudanças incrementais
+   (pendente):** seção `[lsp]` com `command`, `args`, `languages`,
+   `settings`, `initialization-options` e `enabled`; o workspace só usa
+   `enabled`. A sincronização continua com o texto inteiro.
 
 ## Roteiro manual da parte 1
 
@@ -51,3 +54,19 @@ M, parte 3) espera a máquina do Beck.
    modificada. Nada foi gravado.
 2. Ctrl+P e `@`: lista `util` e `main`; Enter vai ao símbolo.
 3. Ctrl+P e `#dob`: lista `dobro` em `src/util.rs`; Enter abre e Alt+B volta.
+
+## Roteiro manual da parte 6
+
+1. Em `~/.config/rats/rats-editor/config.toml`:
+
+   ```toml
+   [lsp.rust-analyzer]
+   command = "/caminho/absoluto/do/rust-analyzer"
+   settings = { rust-analyzer = { check = { command = "clippy" } } }
+   ```
+
+   Abrir `main.rs` no modo Desenvolvimento: o diálogo mostra o caminho
+   configurado; os avisos do clippy aparecem nos diagnósticos.
+2. Em `.rats/editor.toml` do projeto, `[lsp.rust-analyzer]` com
+   `enabled = false`: o editor não pergunta mais. Um `command` ali é ignorado
+   e registrado no log (`config.lsp-invalid`).

@@ -13,7 +13,7 @@ use std::{fs, path::Path};
 pub(super) struct Fixture {
     _home: tempfile::TempDir,
     pub(super) project: tempfile::TempDir,
-    dirs: Directories,
+    pub(super) dirs: Directories,
 }
 
 impl Fixture {

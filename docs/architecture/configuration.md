@@ -88,3 +88,9 @@ usuário e do workspace chega com a integração do `rats-config`.
 leva nível, retenção, tamanho máximo e `record_paths` ao futuro coletor do
 `rats-logging`, que cuida de abrir, rotacionar e escrever. Nada é criado em disco
 nesta etapa.
+
+## Servidores de linguagem
+
+A seção `[lsp]` dos mesmos arquivos configura os servidores de linguagem e
+não passa pelo registro de chaves: veja [Servidores de linguagem](lsp.md). O
+workspace só liga e desliga servidores.

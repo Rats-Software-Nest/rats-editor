@@ -1139,10 +1139,12 @@ impl Viewer {
         text::sanitize(&parts.join(" — ")).into_owned()
     }
 
-    /// Liga os servidores de linguagem, iniciados com autorização a cada
-    /// execução (`security.external-processes`).
-    pub fn enable_lsp(&mut self) {
+    /// Liga os servidores de linguagem da tabela (embutidos e `[lsp]`),
+    /// iniciados com autorização a cada execução
+    /// (`security.external-processes`).
+    pub fn enable_lsp(&mut self, servers: lsp::servers::ServerTable) {
         let permission = self.app.settings.security.external_processes;
+        self.lsp.set_servers(servers);
         self.lsp.enable(Box::new(ProcessLauncher), permission);
     }
 

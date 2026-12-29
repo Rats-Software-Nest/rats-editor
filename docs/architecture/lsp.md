@@ -2,15 +2,16 @@
 
 O `rte` conversa com servidores de linguagem pelo LSP 3.17. A parte 1 traz
 diagnósticos, a parte 2, hover e ir para a definição, a parte 3, completar
-código, e a parte 4, renomear e os símbolos da paleta; a configuração por
-servidor vem na parte seguinte.
+código, a parte 4, renomear e os símbolos da paleta, e a parte 5, a
+configuração por servidor.
 
 ## Quando um servidor é iniciado
 
 Ao abrir um arquivo de uma linguagem conhecida, num projeto (há workspace) e
 num modo com a ferramenta de diagnósticos (Desenvolvimento, Revisão,
 Depuração, Assistido), o editor procura o programa no `PATH` e pergunta, num
-diálogo, se pode iniciá-lo. "Agora não" vem escolhido. A autorização vale para
+diálogo, se pode iniciá-lo. Um `command` absoluto da configuração é usado
+como está, se for executável. "Agora não" vem escolhido. A autorização vale para
 aquela execução (H.08: não existe "permitir sempre"); recusar, ou o servidor
 cair, faz o editor não perguntar de novo por ele até reabrir.
 Com `security.external-processes = "deny"`, nada é perguntado e um aviso
@@ -24,7 +25,50 @@ explica por quê. Programa ausente também gera um aviso, uma vez.
 | gopls | `gopls` | `go` |
 | clangd | `clangd` | `c`, `h`, `cc`, `cpp`, `cxx`, `hpp` |
 
-A tabela é fixa nesta parte; a configuração por linguagem vem depois.
+Essa é a tabela embutida (`lsp::servers`); a seção `[lsp]` da configuração
+muda, desliga e acrescenta servidores.
+
+## Configuração por servidor (parte 5)
+
+```toml
+[lsp.rust-analyzer]
+command = "/opt/rust-analyzer/bin/rust-analyzer"   # nome do PATH ou caminho absoluto
+args = ["--log-file", "/tmp/ra.log"]
+settings = { rust-analyzer = { check = { command = "clippy" } } }
+initialization-options = { cargo = { features = "all" } }
+
+[lsp.pyright]
+enabled = false
+
+[lsp.lua-language-server]          # servidor novo: command e languages
+command = "lua-language-server"
+languages = { lua = "lua" }        # extensão = languageId
+```
+
+- A seção é lida dos mesmos arquivos da configuração (`config.toml` comum,
+  `rats-editor/config.toml` e `.rats/editor.toml`), campo a campo: o último
+  arquivo vence. Ela não passa pelo registro de chaves de `rte-core`, porque
+  nomes e opções são livres (`lsp::config`).
+- **O workspace só usa `enabled`.** Programa, argumentos, extensões e opções
+  decidem o que roda (o `check.overrideCommand` do rust-analyzer executa um
+  comando, por exemplo), e um projeto clonado não pode escolher isso. O resto
+  vindo do workspace é ignorado e registrado. Como `security.*`, só a
+  configuração do usuário decide.
+- `settings` responde `workspace/configuration`: a seção `a.b` é procurada
+  em tabelas aninhadas e, se não houver, como chave literal `"a.b"`; sem
+  seção, vai tudo; o que faltar é `null`, o padrão do servidor. Com
+  `settings`, o editor também manda `workspace/didChangeConfiguration` depois
+  de `initialized`, para servidores que não pedem.
+- `initialization-options` vai em `initializationOptions` no `initialize`.
+- Um servidor novo precisa de `command` e `languages` e fica antes dos
+  embutidos: ele vence a disputa por uma extensão (`h` de um servidor próprio
+  em vez do clangd). `enabled = false` tira o servidor da tabela.
+- Valores inválidos (tipo errado, chave desconhecida, caminho relativo,
+  `languages` vazio, nome fora de `[A-Za-z0-9._-]`) são ignorados e
+  registrados no log (`config.lsp-invalid`), sem impedir o editor de abrir.
+- Iniciar qualquer servidor, embutido ou configurado, continua pedindo
+  autorização a cada execução. A configuração vale para os servidores
+  iniciados depois de lida, isto é, ao abrir o editor.
 
 ## Processo e protocolo
 
@@ -36,8 +80,8 @@ A tabela é fixa nesta parte; a configuração por linguagem vem depois.
 - Mensagens como `serde_json::Value` (`lsp::protocol`), com limite de 64 MiB
   por mensagem. O crate `lsp-types` está parado desde 2024 e o editor usa
   poucas mensagens.
-- Pedidos do servidor recebem resposta: `workspace/configuration` com `null`
-  para cada item (o padrão do servidor), os outros com `null`.
+- Pedidos do servidor recebem resposta: `workspace/configuration` com a
+  seção de `settings` de cada item (ou `null`), os outros com `null`.
 - Ao sair, os servidores são encerrados em paralelo: `shutdown`, espera da
   resposta (até 1 s), `exit`, entrada fechada e, se o processo não sair em
   0,5 s, ele é morto. Um servidor que recusa `initialize` ou encerra é
@@ -141,5 +185,8 @@ servidor que encerra, (`tests_navigation.rs`) hover, respostas vazias ou
 antigas, definição em outro arquivo e volta, e (`tests_completion.rs`) lista,
 filtro, gatilho, `textEdit` com troca extra e respostas vazias ou antigas, e
 (`tests_symbols.rs`) renomear em documento aberto e arquivo fechado, recusas
-e símbolos `@` e `#`. O rust-analyzer real foi conferido à mão num
+e símbolos `@` e `#`. A configuração tem testes em `lsp::config` (camadas,
+servidores novos, recusas) e no servidor simulado (programa, argumentos,
+`initializationOptions`, `didChangeConfiguration`, respostas a
+`workspace/configuration` e servidor desligado pelo workspace). O rust-analyzer real foi conferido à mão num
 terminal (`prompts/frente-n-lsp.md`).

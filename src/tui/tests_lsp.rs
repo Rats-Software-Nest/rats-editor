@@ -45,6 +45,13 @@ impl Launcher for Fake {
                         (method, params, Some(id))
                     }
                     protocol::Incoming::Notification { method, params } => (method, params, None),
+                    // Só a resposta ao pedido de configuração interessa.
+                    protocol::Incoming::Response { id: 9000, result } => {
+                        log.lock()
+                            .unwrap()
+                            .push(("<configuração>".into(), result.unwrap_or(Value::Null)));
+                        continue;
+                    }
                     protocol::Incoming::Response { .. } => continue,
                 };
                 log.lock().unwrap().push((method.clone(), params.clone()));
@@ -57,6 +64,21 @@ impl Launcher for Fake {
                         id.unwrap(),
                         json!({ "capabilities": { "positionEncoding": "utf-8", "completionProvider": { "triggerCharacters": [".", ":"] } } }),
                     )),
+                    // Com itens combinados, o servidor pede a configuração
+                    // depois de inicializado, como o rust-analyzer.
+                    "initialized" => {
+                        answers
+                            .lock()
+                            .unwrap()
+                            .get("workspace/configuration")
+                            .map(|items| {
+                                protocol::request(
+                                    9000,
+                                    "workspace/configuration",
+                                    json!({ "items": items }),
+                                )
+                            })
+                    }
                     "textDocument/didOpen" => Some(protocol::notification(
                         "textDocument/publishDiagnostics",
                         json!({ "uri": params["textDocument"]["uri"], "diagnostics": diagnostics }),
@@ -416,4 +438,159 @@ fn a_file_outside_the_project_does_not_ask() {
     viewer.open_file(path).unwrap();
     viewer.update(Event::Tick);
     assert!(viewer.dialog.is_none());
+}
+
+/// Servidores iniciados: nome, argumentos e programa.
+type Launches = Arc<Mutex<Vec<(String, Vec<String>, PathBuf)>>>;
+
+#[test]
+fn configured_servers_get_their_options_and_settings() {
+    use crate::lsp::config::LspConfig;
+    let fixture = Fixture::new();
+    let section: toml::Table = r#"
+        [lsp.rust-analyzer]
+        command = "/opt/ra/rust-analyzer"
+        args = ["--log-file", "/tmp/ra.log"]
+        settings = { rust-analyzer = { check = { command = "clippy" } } }
+        initialization-options = { cargo = { features = "all" } }
+    "#
+    .parse()
+    .unwrap();
+    let mut config = LspConfig::default();
+    config.read(
+        rte_core::config::Source::User,
+        &section["lsp"],
+        &mut Vec::new(),
+    );
+    let table = config.table(&mut Vec::new());
+
+    let mut viewer = fixture.viewer(
+        &fixture.project.path().join("src/main.rs"),
+        Mode::Development,
+    );
+    let log = Log::default();
+    let answers: Arc<Mutex<std::collections::HashMap<String, Value>>> = Default::default();
+    answers.lock().unwrap().insert(
+        "workspace/configuration".into(),
+        json!([{ "section": "rust-analyzer" }, { "section": "rust-analyzer.check" }, { "section": "gopls" }]),
+    );
+    let launched: Launches = Default::default();
+    struct Recording {
+        fake: Fake,
+        launched: Launches,
+    }
+    impl Launcher for Recording {
+        fn launch(&self, spec: &ServerSpec, program: &Path, root: &Path) -> io::Result<Launched> {
+            self.launched.lock().unwrap().push((
+                spec.name.clone(),
+                spec.args.clone(),
+                program.to_path_buf(),
+            ));
+            self.fake.launch(spec, program, root)
+        }
+    }
+    viewer.lsp.set_servers(table);
+    viewer.lsp.enable(
+        Box::new(Recording {
+            fake: Fake {
+                log: log.clone(),
+                diagnostics: json!([]),
+                refuse: false,
+                answers,
+            },
+            launched: launched.clone(),
+        }),
+        Permission::Ask,
+    );
+    viewer.lsp.set_program_finder(|program| {
+        assert_eq!(program, "/opt/ra/rust-analyzer");
+        Some(PathBuf::from(program))
+    });
+    start(&mut viewer);
+    until(&mut viewer, "resposta de configuração", |_| {
+        !received(&log, "<configuração>").is_empty()
+    });
+    assert_eq!(
+        launched.lock().unwrap().as_slice(),
+        [(
+            "rust-analyzer".to_owned(),
+            vec!["--log-file".to_owned(), "/tmp/ra.log".to_owned()],
+            PathBuf::from("/opt/ra/rust-analyzer"),
+        )]
+    );
+    assert_eq!(
+        received(&log, "initialize")[0]["initializationOptions"],
+        json!({ "cargo": { "features": "all" } })
+    );
+    assert_eq!(
+        received(&log, "workspace/didChangeConfiguration"),
+        [json!({ "settings": { "rust-analyzer": { "check": { "command": "clippy" } } } })]
+    );
+    assert_eq!(
+        received(&log, "<configuração>")[0],
+        json!([{ "check": { "command": "clippy" } }, { "command": "clippy" }, null])
+    );
+}
+
+#[test]
+fn a_disabled_server_is_never_asked_for() {
+    use crate::platform::startup;
+    use rte_core::cli::LaunchOptions;
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.project.path().join(".rats")).unwrap();
+    fs::write(
+        fixture.project.path().join(".rats/editor.toml"),
+        "[lsp.rust-analyzer]\nenabled = false\n",
+    )
+    .unwrap();
+    let options = LaunchOptions {
+        path: Some(fixture.project.path().join("src/main.rs")),
+        ..LaunchOptions::default()
+    };
+    let root = startup::workspace_for(&options);
+    let loaded =
+        crate::platform::settings_files::load_settings(&fixture.dirs, root.as_deref(), &options);
+    assert_eq!(loaded.file_issues, []);
+    let (mut viewer, _) = viewer_with(&fixture, Mode::Development, Permission::Ask, json!([]));
+    viewer.lsp.set_servers(loaded.lsp_servers);
+    viewer.update(Event::Tick);
+    assert!(viewer.dialog.is_none());
+}
+
+#[test]
+fn servers_without_configuration_get_nulls() {
+    let fixture = Fixture::new();
+    let mut viewer = fixture.viewer(
+        &fixture.project.path().join("src/main.rs"),
+        Mode::Development,
+    );
+    let log = Log::default();
+    let answers: Arc<Mutex<std::collections::HashMap<String, Value>>> = Default::default();
+    answers.lock().unwrap().insert(
+        "workspace/configuration".into(),
+        json!([{ "section": "rust-analyzer" }, {}]),
+    );
+    viewer.lsp.enable(
+        Box::new(Fake {
+            log: log.clone(),
+            diagnostics: json!([]),
+            refuse: false,
+            answers,
+        }),
+        Permission::Ask,
+    );
+    viewer
+        .lsp
+        .set_program_finder(|_| Some(PathBuf::from("/usr/bin/rust-analyzer")));
+    start(&mut viewer);
+    until(&mut viewer, "resposta de configuração", |_| {
+        !received(&log, "<configuração>").is_empty()
+    });
+    assert_eq!(received(&log, "<configuração>")[0], json!([null, null]));
+    assert!(received(&log, "workspace/didChangeConfiguration").is_empty());
+    assert!(
+        received(&log, "initialize")[0]
+            .get("initializationOptions")
+            .is_none()
+    );
 }

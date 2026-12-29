@@ -8,6 +8,7 @@
 //! publica ficam guardados por caminho.
 
 pub mod client;
+pub mod config;
 pub mod diagnostics;
 pub mod protocol;
 pub mod servers;
@@ -23,12 +24,13 @@ use rte_core::{
 };
 use rte_text::Buffer;
 use serde_json::{Value, json};
-use servers::ServerSpec;
+use servers::{ServerSpec, ServerTable};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -58,7 +60,7 @@ pub struct ProcessLauncher;
 impl Launcher for ProcessLauncher {
     fn launch(&self, spec: &ServerSpec, program: &Path, root: &Path) -> io::Result<Launched> {
         let mut child = Command::new(program)
-            .args(spec.args)
+            .args(&spec.args)
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -89,7 +91,7 @@ pub struct OpenDocument<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartRequest {
     pub id: AuthorizationId,
-    pub server: &'static str,
+    pub server: String,
     pub program: PathBuf,
 }
 
@@ -276,10 +278,12 @@ pub struct Lsp {
     launcher: Option<Box<dyn Launcher>>,
     waker: Waker,
     authorizer: Authorizer,
-    servers: HashMap<&'static str, Server>,
-    asked: HashMap<AuthorizationId, (&'static ServerSpec, PathBuf)>,
+    /// Servidores conhecidos, embutidos e configurados.
+    table: ServerTable,
+    servers: HashMap<String, Server>,
+    asked: HashMap<AuthorizationId, (Arc<ServerSpec>, PathBuf)>,
     /// Servidores que não serão pedidos de novo nesta sessão.
-    declined: HashSet<&'static str>,
+    declined: HashSet<String>,
     diagnostics: HashMap<PathBuf, Published>,
     find_program: fn(&str) -> Option<PathBuf>,
     /// Último número dado a um pedido.
@@ -289,7 +293,7 @@ pub struct Lsp {
 /// Diagnósticos de um arquivo e quem os mandou.
 #[derive(Debug, Clone)]
 pub struct Published {
-    pub server: &'static str,
+    pub server: String,
     pub encoding: Encoding,
     pub items: Vec<Diagnostic>,
 }
@@ -307,6 +311,7 @@ impl Lsp {
             launcher: None,
             waker: Waker::default(),
             authorizer: Authorizer::new(Permission::Deny),
+            table: ServerTable::builtin(),
             servers: HashMap::new(),
             asked: HashMap::new(),
             declined: HashSet::new(),
@@ -320,6 +325,12 @@ impl Lsp {
     pub fn enable(&mut self, launcher: Box<dyn Launcher>, processes: Permission) {
         self.launcher = Some(launcher);
         self.authorizer = Authorizer::new(processes);
+    }
+
+    /// Troca a tabela de servidores (configuração `[lsp]`). Vale para os
+    /// servidores iniciados depois; os que já rodam continuam como estão.
+    pub fn set_servers(&mut self, table: ServerTable) {
+        self.table = table;
     }
 
     /// Troca a busca de programas no `PATH` (testes).
@@ -337,8 +348,8 @@ impl Lsp {
     }
 
     /// Nomes dos servidores em execução, em ordem.
-    pub fn running(&self) -> Vec<&'static str> {
-        let mut names: Vec<_> = self.servers.keys().copied().collect();
+    pub fn running(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.servers.keys().cloned().collect();
         names.sort_unstable();
         names
     }
@@ -351,7 +362,7 @@ impl Lsp {
         }
         self.receive(&mut sync);
         for server in self.servers.values_mut() {
-            server.sync_documents(&context.documents);
+            server.sync_documents(&self.table, &context.documents);
         }
         if let Some(root) = context.root
             && context.may_start
@@ -372,7 +383,7 @@ impl Lsp {
                         Handled::Nothing => {}
                         Handled::Answer(answer) => sync.answers.push(answer),
                         Handled::Refused => {
-                            closed.push((*name, "recusou a inicialização"));
+                            closed.push((name.clone(), "recusou a inicialização"));
                             break;
                         }
                         Handled::Diagnostics(path, items) => {
@@ -384,7 +395,7 @@ impl Lsp {
                                 self.diagnostics.insert(
                                     path,
                                     Published {
-                                        server: name,
+                                        server: name.clone(),
                                         encoding,
                                         items,
                                     },
@@ -392,7 +403,7 @@ impl Lsp {
                             }
                         }
                     },
-                    Event::Closed => closed.push((*name, "encerrou")),
+                    Event::Closed => closed.push((name.clone(), "encerrou")),
                 }
             }
         }
@@ -403,7 +414,7 @@ impl Lsp {
             ));
             self.diagnostics
                 .retain(|_, published| published.server != name);
-            if let Some(server) = self.servers.remove(name) {
+            if let Some(server) = self.servers.remove(&name) {
                 // Pedidos sem resposta falham, para a interface não esperar
                 // para sempre.
                 let mut pending: Vec<_> = server.pending.values().cloned().collect();
@@ -429,14 +440,14 @@ impl Lsp {
             .iter()
             .filter(|document| document.path.starts_with(root))
         {
-            let Some((spec, language)) = servers::for_path(document.path) else {
+            let Some((spec, language)) = self.table.for_path(document.path) else {
                 continue;
             };
-            if self.servers.contains_key(spec.name) || self.declined.contains(spec.name) {
+            if self.servers.contains_key(&spec.name) || self.declined.contains(&spec.name) {
                 continue;
             }
-            let Some(program) = (self.find_program)(spec.program) else {
-                self.declined.insert(spec.name);
+            let Some(program) = (self.find_program)(&spec.program) else {
+                self.declined.insert(spec.name.clone());
                 sync.notices.push(format!(
                     "{} não está instalado: sem diagnósticos para {language}.",
                     spec.program
@@ -450,19 +461,19 @@ impl Lsp {
             };
             match self.authorizer.request(operation) {
                 Authorization::Denied => {
-                    self.declined.insert(spec.name);
+                    self.declined.insert(spec.name.clone());
                     sync.notices.push(format!(
                         "{} não foi iniciado: security.external-processes está em \"deny\".",
                         spec.name
                     ));
                 }
                 Authorization::Pending(id) => {
-                    self.asked.insert(id, (spec, root.to_path_buf()));
                     sync.ask = Some(StartRequest {
                         id,
-                        server: spec.name,
+                        server: spec.name.clone(),
                         program,
                     });
+                    self.asked.insert(id, (spec, root.to_path_buf()));
                     return;
                 }
             }
@@ -475,15 +486,16 @@ impl Lsp {
         let grant = self.authorizer.grant(id).ok()?;
         let program = PathBuf::from(grant.consume().target);
         let launcher = self.launcher.as_ref()?;
-        match launcher.launch(spec, &program, &root) {
+        match launcher.launch(&spec, &program, &root) {
             Ok(launched) => {
+                let name = spec.name.clone();
                 let server = Server::start(spec, launched, root, self.waker.clone());
-                self.servers.insert(spec.name, server);
+                self.servers.insert(name, server);
                 None
             }
             Err(error) => {
-                self.declined.insert(spec.name);
-                tracing::warn!(event = "lsp.start-failed", server = spec.name, kind = ?error.kind(), "falha ao iniciar o servidor de linguagem");
+                self.declined.insert(spec.name.clone());
+                tracing::warn!(event = "lsp.start-failed", server = spec.name.as_str(), kind = ?error.kind(), "falha ao iniciar o servidor de linguagem");
                 Some(format!("Não foi possível iniciar {}.", spec.name))
             }
         }
@@ -521,12 +533,12 @@ impl Lsp {
         byte: usize,
         text: &str,
     ) -> Result<u64, String> {
-        let Some((spec, language)) = servers::for_path(document.path) else {
+        let Some((spec, language)) = self.table.for_path(document.path) else {
             return Err("Nenhum servidor de linguagem para este arquivo.".into());
         };
         self.tickets += 1;
         let ticket = self.tickets;
-        let Some(server) = self.servers.get_mut(spec.name) else {
+        let Some(server) = self.servers.get_mut(&spec.name) else {
             return Err(format!("{} não está em execução.", spec.name));
         };
         let State::Ready(encoding) = server.state else {
@@ -536,7 +548,7 @@ impl Lsp {
             return Err("O arquivo está fora do projeto do servidor de linguagem.".into());
         }
         // O servidor precisa ver o texto em que a posição foi calculada.
-        server.sync_document(document, language);
+        server.sync_document(document, &language);
         let position = diagnostics::LspPosition::from_byte(document.buffer, byte, encoding);
         let text_document = json!({ "uri": uri::from_path(document.path) });
         let at = json!({ "line": position.line, "character": position.character });
@@ -567,8 +579,9 @@ impl Lsp {
 
     /// Caracteres que pedem sugestões neste arquivo, se o servidor está pronto.
     pub fn completion_triggers(&self, path: &Path) -> &[char] {
-        servers::for_path(path)
-            .and_then(|(spec, _)| self.servers.get(spec.name))
+        self.table
+            .for_path(path)
+            .and_then(|(spec, _)| self.servers.get(&spec.name))
             .filter(|server| matches!(server.state, State::Ready(_)))
             .map_or(&[], |server| server.triggers.as_slice())
     }
@@ -576,7 +589,7 @@ impl Lsp {
     /// O usuário recusou: não pergunta de novo nesta sessão.
     pub fn deny(&mut self, id: AuthorizationId) {
         if let Some((spec, _)) = self.asked.remove(&id) {
-            self.declined.insert(spec.name);
+            self.declined.insert(spec.name.clone());
         }
         let _ = self.authorizer.deny(id);
     }
@@ -630,7 +643,7 @@ struct Synced {
 }
 
 struct Server {
-    spec: &'static ServerSpec,
+    spec: Arc<ServerSpec>,
     /// Raiz autorizada: só documentos dentro dela vão para o servidor.
     root: PathBuf,
     connection: Connection,
@@ -643,48 +656,49 @@ struct Server {
 }
 
 impl Server {
-    fn start(spec: &'static ServerSpec, launched: Launched, root: PathBuf, waker: Waker) -> Self {
+    fn start(spec: Arc<ServerSpec>, launched: Launched, root: PathBuf, waker: Waker) -> Self {
         let mut connection = Connection::new(launched.reader, launched.writer, waker);
         let root_uri = uri::from_path(&root);
         let name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.display().to_string());
-        let id = connection.request(
-            "initialize",
-            json!({
-                "processId": std::process::id(),
-                "clientInfo": { "name": "rte", "version": env!("CARGO_PKG_VERSION") },
-                "rootUri": root_uri,
-                "workspaceFolders": [{ "uri": root_uri, "name": name }],
-                "capabilities": {
-                    "general": { "positionEncodings": ["utf-8", "utf-16"] },
-                    "textDocument": {
-                        "synchronization": { "didSave": true, "dynamicRegistration": false },
-                        "publishDiagnostics": { "relatedInformation": false, "versionSupport": false },
-                        "hover": { "contentFormat": ["markdown", "plaintext"] },
-                        "definition": { "linkSupport": true },
-                        "rename": { "prepareSupport": false },
-                        "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
-                        "completion": {
-                            "completionItem": {
-                                "snippetSupport": false,
-                                "insertReplaceSupport": false,
-                                "documentationFormat": ["plaintext"]
-                            },
-                            "contextSupport": false
-                        }
-                    },
-                    "window": { "workDoneProgress": false },
-                    "workspace": {
-                        "workspaceFolders": true,
-                        "configuration": true,
-                        "symbol": { "dynamicRegistration": false },
-                        "workspaceEdit": { "documentChanges": true, "resourceOperations": [] }
+        let mut params = json!({
+            "processId": std::process::id(),
+            "clientInfo": { "name": "rte", "version": env!("CARGO_PKG_VERSION") },
+            "rootUri": root_uri,
+            "workspaceFolders": [{ "uri": root_uri, "name": name }],
+            "capabilities": {
+                "general": { "positionEncodings": ["utf-8", "utf-16"] },
+                "textDocument": {
+                    "synchronization": { "didSave": true, "dynamicRegistration": false },
+                    "publishDiagnostics": { "relatedInformation": false, "versionSupport": false },
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "definition": { "linkSupport": true },
+                    "rename": { "prepareSupport": false },
+                    "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
+                    "completion": {
+                        "completionItem": {
+                            "snippetSupport": false,
+                            "insertReplaceSupport": false,
+                            "documentationFormat": ["plaintext"]
+                        },
+                        "contextSupport": false
                     }
+                },
+                "window": { "workDoneProgress": false },
+                "workspace": {
+                    "workspaceFolders": true,
+                    "configuration": true,
+                    "symbol": { "dynamicRegistration": false },
+                    "workspaceEdit": { "documentChanges": true, "resourceOperations": [] }
                 }
-            }),
-        );
+            }
+        });
+        if !spec.initialization_options.is_null() {
+            params["initializationOptions"] = spec.initialization_options.clone();
+        }
+        let id = connection.request("initialize", params);
         Self {
             spec,
             root,
@@ -761,11 +775,19 @@ impl Server {
                             self.state = State::Ready(Encoding::negotiated(capabilities));
                             self.triggers = trigger_characters(capabilities);
                             self.connection.notify("initialized", json!({}));
+                            // Servidores que não pedem `workspace/configuration`
+                            // (como o pyright em versões antigas) leem daqui.
+                            if !self.spec.settings.is_null() {
+                                self.connection.notify(
+                                    "workspace/didChangeConfiguration",
+                                    json!({ "settings": self.spec.settings }),
+                                );
+                            }
                         }
                         Err(_) => {
                             tracing::warn!(
                                 event = "lsp.initialize-failed",
-                                server = self.spec.name,
+                                server = self.spec.name.as_str(),
                                 "o servidor recusou a inicialização"
                             );
                             return Handled::Refused;
@@ -784,14 +806,22 @@ impl Server {
                 }
             }
             Incoming::Request { id, method, params } => {
-                // O editor ainda não tem configuração por servidor: cada item
-                // pedido recebe `null`, o padrão do servidor.
+                // Cada item pedido recebe a seção de `settings` da
+                // configuração `[lsp]`, ou `null` (o padrão do servidor).
                 let result = if method == "workspace/configuration" {
-                    let count = params
+                    let items = params
                         .get("items")
                         .and_then(Value::as_array)
-                        .map_or(0, Vec::len);
-                    Value::Array(vec![Value::Null; count])
+                        .map_or(&[][..], Vec::as_slice);
+                    Value::Array(
+                        items
+                            .iter()
+                            .map(|item| {
+                                self.spec
+                                    .section(item.get("section").and_then(Value::as_str))
+                            })
+                            .collect(),
+                    )
                 } else {
                     Value::Null
                 };
@@ -802,7 +832,7 @@ impl Server {
     }
 
     /// Abre, atualiza, salva e fecha documentos no servidor.
-    fn sync_documents(&mut self, documents: &[OpenDocument<'_>]) {
+    fn sync_documents(&mut self, table: &ServerTable, documents: &[OpenDocument<'_>]) {
         if !matches!(self.state, State::Ready(_)) {
             return;
         }
@@ -810,7 +840,8 @@ impl Server {
             .iter()
             .filter_map(|document| {
                 // Arquivos fora do projeto autorizado não vão para o servidor.
-                servers::for_path(document.path)
+                table
+                    .for_path(document.path)
                     .filter(|_| document.path.starts_with(&self.root))
                     .filter(|(spec, _)| spec.name == self.spec.name)
                     .map(|(_, language)| (document, language))
@@ -835,7 +866,7 @@ impl Server {
             }
         }
         for (document, language) in mine {
-            self.sync_document(document, language);
+            self.sync_document(document, &language);
         }
     }
 
