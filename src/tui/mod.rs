@@ -140,8 +140,9 @@ pub struct Viewer {
     /// Último pedido de sugestões, e se foi feito à mão: só a resposta dele
     /// abre a lista.
     completion_wanted: Option<(u64, bool)>,
-    /// Pedido de renomear em andamento (N.4).
-    rename_wanted: Option<u64>,
+    /// Pedido de renomear em andamento, com a revisão de cada documento
+    /// aberto quando ele saiu (N.4).
+    rename_wanted: Option<(u64, HashMap<DocumentId, u64>)>,
     /// Símbolos para `@` e `#` na paleta (N.4).
     pub(crate) symbols: symbols::SymbolList,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a

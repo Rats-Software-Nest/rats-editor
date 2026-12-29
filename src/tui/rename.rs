@@ -76,7 +76,21 @@ impl Viewer {
             return;
         }
         self.dialog = None;
-        self.rename_wanted = self.send_query_text(Query::Rename, false, &name);
+        // O servidor calcula as trocas sobre o texto de agora: um documento
+        // que mudar até a resposta recusa o renomear.
+        let revisions = self
+            .app
+            .state
+            .documents()
+            .iter()
+            .filter_map(|doc| {
+                let revision = self.texts.get(doc.id())?.editor.buffer().revision();
+                Some((doc.id(), revision))
+            })
+            .collect();
+        self.rename_wanted = self
+            .send_query_text(Query::Rename, false, &name)
+            .map(|ticket| (ticket, revisions));
     }
 
     /// Resposta do servidor ao renomear.
@@ -90,10 +104,13 @@ impl Viewer {
         else {
             return;
         };
-        if self.rename_wanted != Some(ticket) {
-            return;
-        }
-        self.rename_wanted = None;
+        let revisions = match self.rename_wanted.take() {
+            Some((wanted, revisions)) if wanted == ticket => revisions,
+            other => {
+                self.rename_wanted = other;
+                return;
+            }
+        };
         let files = match changes {
             Ok(files) => files,
             Err(message) => {
@@ -105,12 +122,22 @@ impl Viewer {
             self.message = Some("Nada para renomear aqui.".into());
             return;
         }
-        if self
-            .texts
-            .get(document)
-            .is_none_or(|content| content.editor.buffer().revision() != revision)
+        // Nenhum documento aberto (o de origem incluso) pode ter mudado.
+        let changed_since = |id: DocumentId, before: u64| {
+            self.texts
+                .get(id)
+                .is_none_or(|content| content.editor.buffer().revision() != before)
+        };
+        if changed_since(document, revision)
+            || files.iter().any(|file| {
+                self.app.state.find_path(&file.path).is_some_and(|id| {
+                    revisions
+                        .get(&id)
+                        .is_none_or(|&before| changed_since(id, before))
+                })
+            })
         {
-            self.message = Some("O documento mudou antes da resposta; renomeie de novo.".into());
+            self.message = Some("Um documento mudou antes da resposta; renomeie de novo.".into());
             return;
         }
         // Tudo ou nada: um arquivo fora do projeto recusa o renomear inteiro.
@@ -128,7 +155,7 @@ impl Viewer {
             .texts
             .get(document)
             .map(|content| content.editor.selection().head);
-        let mut changed_files = 0;
+        let mut changed_files: Vec<std::path::PathBuf> = Vec::new();
         let mut changed = 0;
         let mut failed = Vec::new();
         for file in files.iter().filter(|file| !file.edits.is_empty()) {
@@ -171,12 +198,15 @@ impl Viewer {
                 failed.push(file.path.clone());
                 continue;
             }
-            changed_files += 1;
+            if !changed_files.contains(&file.path) {
+                changed_files.push(file.path.clone());
+            }
             changed += edits.len();
         }
         if self.app.state.activate(document).is_ok() {
             self.follow_cursor(document);
         }
+        let changed_files = changed_files.len();
         self.message = Some(if failed.is_empty() {
             format!(
                 "Renomeado: {changed} {} em {changed_files} {}. Salve para gravar.",

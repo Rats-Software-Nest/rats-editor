@@ -31,6 +31,10 @@ impl Viewer {
     /// Com a paleta em `@` ou `#`, pede os símbolos se a consulta mudou.
     pub(super) fn sync_palette_symbols(&mut self) {
         let Some(palette) = self.interface.palette() else {
+            // Uma recusa não fica guardada: reabrir a paleta pede de novo.
+            if self.symbols.status.is_some() {
+                self.symbols.key = None;
+            }
             return;
         };
         let kind = palette.kind();

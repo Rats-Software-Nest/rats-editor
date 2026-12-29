@@ -113,6 +113,20 @@ impl Viewer {
                 } => self.symbols_failed(ticket),
                 Answer::Failed {
                     ticket,
+                    query: Query::Rename,
+                    what,
+                } => {
+                    if self
+                        .rename_wanted
+                        .as_ref()
+                        .is_some_and(|(wanted, _)| *wanted == ticket)
+                    {
+                        self.rename_wanted = None;
+                        self.message = Some(format!("O servidor não informou {what}."));
+                    }
+                }
+                Answer::Failed {
+                    ticket,
                     query: Query::Completion,
                     ..
                 } => self.completion_failed(ticket),

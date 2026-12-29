@@ -404,6 +404,16 @@ impl Lsp {
             self.diagnostics
                 .retain(|_, published| published.server != name);
             if let Some(server) = self.servers.remove(name) {
+                // Pedidos sem resposta falham, para a interface não esperar
+                // para sempre.
+                let mut pending: Vec<_> = server.pending.values().cloned().collect();
+                pending.sort_by_key(|pending| pending.ticket);
+                sync.answers
+                    .extend(pending.into_iter().map(|pending| Answer::Failed {
+                        ticket: pending.ticket,
+                        query: pending.query,
+                        what: pending.query.what(),
+                    }));
                 // O processo é encerrado sem segurar a interface.
                 drop(server.stop());
             }
@@ -1014,17 +1024,15 @@ fn workspace_edit(value: &Value, encoding: Encoding) -> Result<Vec<FileEdit>, St
     if value.is_null() {
         return Ok(Vec::new());
     }
+    // Cada `TextDocumentEdit` fica separado, na ordem: as faixas de um valem
+    // para o texto deixado pelos anteriores do mesmo arquivo.
     let mut files: Vec<FileEdit> = Vec::new();
-    let mut push = |path: PathBuf, edits: Vec<(LspRange, String)>| match files
-        .iter_mut()
-        .find(|file| file.path == path)
-    {
-        Some(file) => file.edits.extend(edits),
-        None => files.push(FileEdit {
+    let mut push = |path: PathBuf, edits: Vec<(LspRange, String)>| {
+        files.push(FileEdit {
             path,
             edits,
             encoding,
-        }),
+        });
     };
     if let Some(changes) = value.get("documentChanges").and_then(Value::as_array) {
         for change in changes {
@@ -1391,6 +1399,12 @@ mod tests {
             { "textDocument": { "uri": "file:///p/src/b.rs", "version": null }, "edits": [edit(4)] }
         ] });
         assert_eq!(workspace_edit(&documents, Encoding::Utf8).unwrap().len(), 2);
+        let twice = json!({ "documentChanges": [
+            { "textDocument": { "uri": file, "version": 3 }, "edits": [edit(0)] },
+            { "textDocument": { "uri": file, "version": 4 }, "edits": [edit(5)] }
+        ] });
+        let files = workspace_edit(&twice, Encoding::Utf8).unwrap();
+        assert_eq!(files.len(), 2, "entradas do mesmo arquivo ficam separadas");
         let create = json!({ "documentChanges": [{ "kind": "rename", "oldUri": file, "newUri": "file:///p/x.rs" }] });
         assert!(workspace_edit(&create, Encoding::Utf8).is_err());
         assert!(
