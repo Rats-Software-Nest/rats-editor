@@ -8,6 +8,7 @@
 //! sempre o que cancela, e Enter segurado nunca aciona nada.
 
 use super::{Viewer, keys};
+use crate::lsp::StartRequest;
 use crate::tui::keys::Action;
 use rats_input::{Chord, Key};
 use rte_core::{
@@ -49,6 +50,8 @@ pub(crate) enum Modal {
     Conflict { document: DocumentId },
     /// Substituir no projeto (L.4): linhas com resultado e arquivos marcados.
     ProjectReplace { lines: usize, files: usize },
+    /// Autorizar a execução de um servidor de linguagem (N.1).
+    StartServer(StartRequest),
 }
 
 /// O que o desenho precisa para mostrar um diálogo.
@@ -64,6 +67,15 @@ pub(crate) struct DialogView {
 }
 
 impl Viewer {
+    /// Pergunta se o servidor de linguagem pode ser iniciado, com "Agora não"
+    /// escolhido.
+    pub(super) fn open_start_server(&mut self, request: StartRequest) {
+        self.dialog = Some(DialogState {
+            kind: Modal::StartServer(request),
+            selected: 1,
+        });
+    }
+
     /// Abre a confirmação de um descarte com "Cancelar" escolhido.
     pub(super) fn open_confirm(&mut self, token: ConfirmationToken, trigger: Action) {
         self.message = None;
@@ -135,6 +147,19 @@ impl Viewer {
                 buttons: vec!["Substituir", "Cancelar"],
                 selected: dialog.selected,
                 destructive: Some(0),
+            },
+            Modal::StartServer(request) => DialogView {
+                title: "Servidor de linguagem".into(),
+                message: format!(
+                    "Iniciar {} ({}) para mostrar diagnósticos neste projeto? Ele roda com as suas permissões e lê os arquivos do projeto. A autorização vale só para esta execução.",
+                    request.server,
+                    super::text::sanitize(&request.program.display().to_string())
+                ),
+                input: None,
+                error: None,
+                buttons: vec!["Iniciar", "Agora não"],
+                selected: dialog.selected,
+                destructive: None,
             },
             Modal::Conflict { document } => DialogView {
                 title: "Arquivo alterado fora do editor".into(),
@@ -257,6 +282,7 @@ impl Viewer {
             Modal::Replace {
                 document, input, ..
             } => self.open_save_as(document, input),
+            Modal::StartServer(request) => self.lsp.deny(request.id),
             Modal::SaveAs { .. } | Modal::Conflict { .. } | Modal::ProjectReplace { .. } => {}
         }
     }
@@ -302,6 +328,17 @@ impl Viewer {
             (Modal::ProjectReplace { .. }, 0) => {
                 self.dialog = None;
                 self.replace_in_project();
+            }
+            (Modal::StartServer(request), index) => {
+                let id = request.id;
+                self.dialog = None;
+                if index == 0 {
+                    if let Some(failure) = self.lsp.grant(id) {
+                        self.interface.notify(rte_core::ui::Level::Warning, failure);
+                    }
+                } else {
+                    self.lsp.deny(id);
+                }
             }
             (Modal::Conflict { document }, 0 | 1) => {
                 let document = *document;

@@ -119,7 +119,8 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
         .map_err(AppError::Initialization)?;
         // A sessão é gravada pelo frontend ao sair, antes de os documentos
         // serem fechados.
-        let viewer = Viewer::new(app, texts, root.clone(), dirs.clone());
+        let mut viewer = Viewer::new(app, texts, root.clone(), dirs.clone());
+        viewer.enable_lsp();
         match chosen {
             Some(Presentation::Gui) => gui::run(viewer).map_err(AppError::Window),
             _ => tui::run(viewer).map_err(AppError::Frontend),

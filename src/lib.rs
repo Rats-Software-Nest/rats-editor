@@ -9,5 +9,6 @@
 pub mod documents;
 pub mod gui;
 pub mod highlight;
+pub mod lsp;
 pub mod platform;
 pub mod tui;

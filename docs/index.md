@@ -28,6 +28,7 @@ architecture/text-engine
 architecture/platform
 architecture/tui
 architecture/gui
+architecture/lsp
 development/contributing
 changelog
 fundacao-rust

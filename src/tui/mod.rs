@@ -5,6 +5,7 @@
 //! em pânico. O editor mostra, edita e salva documentos com abas, explorador,
 //! números de linha, realce, paleta, barra de status, avisos e diálogos.
 
+mod diagnostics;
 mod dialog;
 mod find;
 pub mod keys;
@@ -16,6 +17,7 @@ pub mod text;
 use crate::{
     documents::Texts,
     highlight::Highlighter,
+    lsp::{self, Lsp, ProcessLauncher},
     platform::{
         Directories, FsStore,
         external::ExternalChecks,
@@ -73,7 +75,9 @@ pub fn available() -> bool {
 /// Conduz o visualizador até o usuário sair.
 pub fn run(viewer: Viewer) -> io::Result<()> {
     let capacity = NonZeroUsize::new(16).expect("capacidade positiva");
-    let (runtime, _sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
+    let waker = viewer.lsp.waker();
+    let (runtime, sender) = Runtime::new(viewer, Duration::from_millis(500), capacity);
+    waker.set(sender);
     rats_terminal::run(runtime)
 }
 
@@ -121,6 +125,8 @@ pub struct Viewer {
     /// Destino do título da janela e o último título entregue.
     title_sink: Option<TitleSink>,
     last_title: Option<String>,
+    /// Servidores de linguagem e diagnósticos (Frente N).
+    pub lsp: Lsp,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -185,6 +191,7 @@ impl Viewer {
             alt_letter: None,
             title_sink: None,
             last_title: None,
+            lsp: Lsp::disabled(),
             find: None,
             last_search: Default::default(),
             project_search: Default::default(),
@@ -402,6 +409,8 @@ impl Viewer {
             Action::ProjectSearch => self.open_project_search(),
             Action::Replace => self.open_replace(),
             Action::FindNext => self.find_step(rte_text::Direction::Forward),
+            Action::NextDiagnostic => self.diagnostic_step(rte_text::Direction::Forward),
+            Action::PreviousDiagnostic => self.diagnostic_step(rte_text::Direction::Backward),
             Action::FindPrevious => self.find_step(rte_text::Direction::Backward),
         }
     }
@@ -1070,6 +1079,53 @@ impl Viewer {
         text::sanitize(&parts.join(" — ")).into_owned()
     }
 
+    /// Liga os servidores de linguagem, iniciados com autorização a cada
+    /// execução (`security.external-processes`).
+    pub fn enable_lsp(&mut self) {
+        let permission = self.app.settings.security.external_processes;
+        self.lsp.enable(Box::new(ProcessLauncher), permission);
+    }
+
+    /// Sincroniza documentos e diagnósticos com os servidores; devolve se a
+    /// tela precisa ser redesenhada.
+    fn sync_lsp(&mut self) -> bool {
+        let state = &self.app.state;
+        let documents = state
+            .documents()
+            .iter()
+            .filter(|document| document.is_ready())
+            .filter_map(|document| {
+                let path = document.path()?;
+                let content = self.texts.get(document.id())?;
+                Some(lsp::OpenDocument {
+                    id: document.id(),
+                    path,
+                    revision: content.editor.buffer().revision(),
+                    stamp: document.stamp(),
+                    buffer: content.editor.buffer(),
+                })
+            })
+            .collect();
+        let context = lsp::Context {
+            root: self.root.as_deref(),
+            may_start: state
+                .mode()
+                .capabilities()
+                .contains(rte_core::modes::Capability::Diagnostics),
+            may_ask: self.dialog.is_none(),
+            documents,
+        };
+        let sync = self.lsp.sync(context);
+        for notice in &sync.notices {
+            self.interface.notify(Level::Info, notice.clone());
+        }
+        let asked = sync.ask.is_some();
+        if let Some(request) = sync.ask {
+            self.open_start_server(request);
+        }
+        sync.changed || asked || !sync.notices.is_empty()
+    }
+
     /// Recebe o título sempre que ele muda (a janela o mostra; o terminal não
     /// usa).
     pub fn on_title(&mut self, sink: impl Fn(&str) + 'static) {
@@ -1159,9 +1215,14 @@ impl CoreApplication for Viewer {
         if self.app.state.lifecycle() == Lifecycle::Closed {
             return Update::Exit;
         }
+        let diagnostics = self.sync_lsp();
         self.interface.observe(&self.app.state);
         self.publish_title();
-        update
+        if diagnostics && update == Update::Idle {
+            Update::Draw
+        } else {
+            update
+        }
     }
 }
 
@@ -1192,6 +1253,8 @@ mod tests_edit;
 mod tests_find;
 #[cfg(test)]
 mod tests_highlight;
+#[cfg(test)]
+mod tests_lsp;
 #[cfg(test)]
 mod tests_mouse;
 #[cfg(test)]

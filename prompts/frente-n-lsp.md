@@ -1,0 +1,26 @@
+# Frente N: servidores de linguagem (LSP)
+
+Plano: "rats-editor — próxima etapa" (Claude Doc), opção B. Iniciada em
+29/12/2026 por orientação do coordenador, enquanto o teste da janela (Frente
+M, parte 3) espera a máquina do Beck.
+
+## Partes
+
+1. **Diagnósticos (este PR):** cliente JSON-RPC, tabela de servidores,
+   autorização por execução, sincronização com texto inteiro, diagnósticos
+   na tela e F8/Shift+F8.
+2. **Hover e ir para a definição:** `textDocument/hover` num painel ou caixa,
+   F12 para a definição (abrindo o arquivo), voltar com Alt+←.
+3. **Completar código:** lista sob o cursor, `textEdit`, gatilhos.
+4. **Renomear e ações de código:** com prévia das mudanças em vários arquivos.
+5. **Símbolos `@` e `#` na paleta.**
+6. **Configuração por linguagem e mudanças incrementais.**
+
+## Roteiro manual da parte 1
+
+1. Num projeto Cargo com `let x: i32 = "texto";` em `src/main.rs`, rodar
+   `rte --dev src/main.rs`.
+2. O diálogo pede para iniciar o rust-analyzer; escolher "Iniciar".
+3. Em alguns segundos a barra mostra `✖ 1 ⚠ 0` e o trecho fica sublinhado.
+4. F8 seleciona o erro e a barra de avisos mostra a mensagem.
+5. Ctrl+Q: o processo do rust-analyzer termina junto.
