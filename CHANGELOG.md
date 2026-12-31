@@ -40,6 +40,12 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente N, parte 5: configuração por servidor na seção `[lsp]`: programa
+  (nome do `PATH` ou caminho absoluto), argumentos, extensões, `settings`
+  (respostas a `workspace/configuration` e `didChangeConfiguration`) e
+  `initialization-options`; desligar servidores e acrescentar novos. O
+  workspace só desliga servidores; valores inválidos são registrados e
+  ignorados.
 - Frente N, parte 4: renomear com F2 em todos os arquivos (sem gravar, com
   desfazer por documento) e símbolos do documento (`@`) e do projeto (`#`) na
   paleta.

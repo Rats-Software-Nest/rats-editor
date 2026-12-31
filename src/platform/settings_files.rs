@@ -5,8 +5,15 @@
 //! projeto. Os dois viram [`Layer`]s com chaves pontuadas e passam pela mesma
 //! resolução e validação de [`rte_core::config::resolve`]: um valor inválido é
 //! ignorado e registrado, e um arquivo ilegível não impede o editor de abrir.
+//!
+//! A seção `[lsp]` não passa pelo registro de chaves: nomes de servidores e
+//! opções são livres, e ela vira [`crate::lsp::config::LspConfig`].
 
 use super::dirs::Directories;
+use crate::lsp::{
+    config::{ConfigIssue, LspConfig},
+    servers::ServerTable,
+};
 use rte_core::{
     cli::LaunchOptions,
     config::{Layer, Resolution, Source, Value, resolve},
@@ -28,6 +35,12 @@ pub enum FileIssue {
     /// O valor tem um tipo que nenhuma chave aceita (número decimal, data,
     /// lista mista).
     UnsupportedValue { source: Source, key: String },
+    /// Valor da seção `[lsp]` ignorado, com o motivo.
+    Lsp {
+        source: Source,
+        key: String,
+        reason: &'static str,
+    },
 }
 
 /// Configuração resolvida e tudo o que foi ignorado no caminho.
@@ -35,6 +48,8 @@ pub enum FileIssue {
 pub struct LoadedSettings {
     pub resolution: Resolution,
     pub file_issues: Vec<FileIssue>,
+    /// Servidores de linguagem, com a seção `[lsp]` aplicada.
+    pub lsp_servers: ServerTable,
 }
 
 /// Lê usuário e workspace, acrescenta as escolhas do CLI e resolve.
@@ -44,6 +59,8 @@ pub fn load_settings(
     options: &LaunchOptions,
 ) -> LoadedSettings {
     let mut issues = Vec::new();
+    let mut lsp = LspConfig::default();
+    let mut lsp_issues = Vec::new();
     let mut layers = vec![Layer::from_launch(options)];
 
     // O arquivo comum vem antes do do editor na mesma camada: a última
@@ -53,6 +70,9 @@ pub fn load_settings(
     for path in dirs.global_config.iter().chain([&dirs.user_config]) {
         match read_table(path) {
             Ok(table) => {
+                if let Some(section) = table.get("lsp") {
+                    lsp.read(Source::User, section, &mut lsp_issues);
+                }
                 for (key, value) in layer(Source::User, &table, &mut issues).entries() {
                     user = user.with(key.clone(), value.clone());
                 }
@@ -68,7 +88,12 @@ pub fn load_settings(
     if let Some(root) = workspace_root {
         let path = root.join(WORKSPACE_FILE);
         match read_table(&path) {
-            Ok(table) => layers.push(layer(Source::Workspace, &table, &mut issues)),
+            Ok(table) => {
+                if let Some(section) = table.get("lsp") {
+                    lsp.read(Source::Workspace, section, &mut lsp_issues);
+                }
+                layers.push(layer(Source::Workspace, &table, &mut issues));
+            }
             Err(_) => issues.push(FileIssue::Unreadable {
                 source: Source::Workspace,
                 path,
@@ -76,9 +101,22 @@ pub fn load_settings(
         }
     }
 
+    let lsp_servers = lsp.table(&mut lsp_issues);
+    issues.extend(lsp_issues.into_iter().map(
+        |ConfigIssue {
+             source,
+             key,
+             reason,
+         }| FileIssue::Lsp {
+            source,
+            key,
+            reason,
+        },
+    ));
     LoadedSettings {
         resolution: resolve(layers),
         file_issues: issues,
+        lsp_servers,
     }
 }
 
@@ -113,6 +151,10 @@ fn flatten(
     issues: &mut Vec<FileIssue>,
 ) {
     for (name, value) in table {
+        // `[lsp]` tem leitura própria.
+        if prefix.is_empty() && name == "lsp" {
+            continue;
+        }
         let key = match prefix {
             "" => name.clone(),
             _ => format!("{prefix}.{name}"),

@@ -120,7 +120,7 @@ fn launch(options: LaunchOptions) -> Result<(), AppError> {
         // A sessão é gravada pelo frontend ao sair, antes de os documentos
         // serem fechados.
         let mut viewer = Viewer::new(app, texts, root.clone(), dirs.clone());
-        viewer.enable_lsp();
+        viewer.enable_lsp(loaded.lsp_servers.clone());
         match chosen {
             Some(Presentation::Gui) => gui::run(viewer).map_err(AppError::Window),
             _ => tui::run(viewer).map_err(AppError::Frontend),
@@ -150,6 +150,17 @@ fn report_settings(loaded: &rats_editor::platform::settings_files::LoadedSetting
                 source = ?source,
                 key = key.as_str(),
                 "valor de configuração com tipo não suportado"
+            ),
+            FileIssue::Lsp {
+                source,
+                key,
+                reason,
+            } => tracing::warn!(
+                event = "config.lsp-invalid",
+                source = ?source,
+                key = key.as_str(),
+                reason = *reason,
+                "valor da seção [lsp] ignorado"
             ),
         }
     }
