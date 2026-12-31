@@ -72,6 +72,7 @@ O `rats-runtime` fica na mesma revisão usada pelo `rats-terminal` e pelo
 | Alt+K | documentação do símbolo sob o cursor (fecha na próxima tecla) |
 | F12 | ir para a definição |
 | Alt+B | voltar ao ponto de antes da definição |
+| F2 | renomear o símbolo sob o cursor em todos os arquivos (sem gravar) |
 | Ctrl+Espaço | sugestões para completar; na lista, ↑/↓ escolhem, Enter ou Tab aceitam e Esc fecha |
 | Esc | cancelar a confirmação, dispensar o aviso e voltar ao texto |
 

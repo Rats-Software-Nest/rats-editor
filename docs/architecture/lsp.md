@@ -1,8 +1,9 @@
 # Servidores de linguagem (Frente N)
 
 O `rte` conversa com servidores de linguagem pelo LSP 3.17. A parte 1 traz
-diagnósticos, a parte 2, hover e ir para a definição, e a parte 3, completar
-código; renomear e os símbolos da paleta vêm nas partes seguintes.
+diagnósticos, a parte 2, hover e ir para a definição, a parte 3, completar
+código, e a parte 4, renomear e os símbolos da paleta; a configuração por
+servidor vem na parte seguinte.
 
 ## Quando um servidor é iniciado
 
@@ -112,6 +113,25 @@ Quando um servidor encerra, os diagnósticos dele são apagados.
 - Uma resposta só vale se, desde o pedido, o documento continuou ativo e só
   letras de palavra foram digitadas logo depois do cursor.
 
+## Renomear e símbolos (parte 4)
+
+- **F2** abre um diálogo com a palavra sob o cursor. "Renomear" manda
+  `textDocument/rename` com o novo nome. O `WorkspaceEdit` vale em `changes`
+  ou `documentChanges`; criar, renomear ou apagar arquivos é recusado (o
+  editor anuncia `resourceOperations: []`).
+- As trocas são tudo ou nada quanto ao lugar: um arquivo fora do projeto
+  recusa o renomear inteiro. Cada arquivo é aberto (se estava fechado) e
+  recebe as trocas num só passo de desfazer, **sem gravar**; o documento de
+  origem volta a ficar ativo, com o cursor no nome novo. A barra diz quantas
+  trocas e arquivos.
+- Uma resposta que chega depois de o documento mudar é descartada.
+- Na paleta, **`@`** lista os símbolos do documento ativo
+  (`textDocument/documentSymbol`, em árvore ou lista, com o contêiner) e
+  **`#`** os do projeto (`workspace/symbol`, pedido de novo a cada mudança da
+  consulta). O núcleo marca esses tipos como fornecidos pelo frontend
+  (`PaletteKind::is_external`, `PaletteAction::Symbol`). Enter vai ao símbolo
+  e entra na pilha de Alt+B. Sem servidor, a paleta diz por quê.
+
 ## Testes
 
 `src/tui/tests_lsp.rs` usa um servidor simulado sobre `std::io::pipe`
@@ -119,5 +139,7 @@ Quando um servidor encerra, os diagnósticos dele são apagados.
 diagnósticos na tela e F8, sincronização de edição, salvamento e fechamento,
 servidor que encerra, (`tests_navigation.rs`) hover, respostas vazias ou
 antigas, definição em outro arquivo e volta, e (`tests_completion.rs`) lista,
-filtro, gatilho, `textEdit` com troca extra e respostas vazias ou antigas. O rust-analyzer real foi conferido à mão num
+filtro, gatilho, `textEdit` com troca extra e respostas vazias ou antigas, e
+(`tests_symbols.rs`) renomear em documento aberto e arquivo fechado, recusas
+e símbolos `@` e `#`. O rust-analyzer real foi conferido à mão num
 terminal (`prompts/frente-n-lsp.md`).

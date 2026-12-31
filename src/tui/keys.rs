@@ -74,6 +74,8 @@ pub enum Action {
     Back,
     /// Ctrl+Espaço: sugestões para completar (N.3).
     Complete,
+    /// F2: renomear o símbolo sob o cursor (N.4).
+    Rename,
     /// Busca no projeto (L.3): mostra o painel Busca.
     ProjectSearch,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
@@ -129,6 +131,7 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Function(8), false, false) if shift => Some(Action::PreviousDiagnostic),
         (Key::Function(8), false, false) => Some(Action::NextDiagnostic),
         (Key::Function(12), false, false) => Some(Action::Definition),
+        (Key::Function(2), false, false) => Some(Action::Rename),
         (Key::Char('k'), false, true) => Some(Action::Hover),
         (Key::Char(' '), true, false) => Some(Action::Complete),
         (Key::Char('b'), false, true) => Some(Action::Back),
@@ -192,7 +195,7 @@ pub fn classic(chord: Chord) -> Option<Action> {
 pub fn edits_text(action: &Action) -> bool {
     matches!(
         action,
-        Action::Edit(_) | Action::Enter | Action::Cut | Action::Complete
+        Action::Edit(_) | Action::Enter | Action::Cut | Action::Complete | Action::Rename
     ) && !matches!(
         action,
         Action::Edit(Edit::Undo | Edit::Redo | Edit::SelectAll)

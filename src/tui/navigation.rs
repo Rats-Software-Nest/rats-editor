@@ -42,6 +42,11 @@ impl Viewer {
     /// Envia o pedido na posição do cursor. Com `quiet`, uma recusa não vira
     /// aviso. Devolve o número do pedido, se ele saiu.
     pub(super) fn send_query(&mut self, query: Query, quiet: bool) -> Option<u64> {
+        self.send_query_text(query, quiet, "")
+    }
+
+    /// Como [`Self::send_query`], com o texto de [`lsp::Lsp::query_text`].
+    pub(super) fn send_query_text(&mut self, query: Query, quiet: bool, text: &str) -> Option<u64> {
         let state = &self.app.state;
         let document = state.active_document()?;
         let (Some(path), Some(content)) = (document.path(), self.texts.get(document.id())) else {
@@ -59,7 +64,7 @@ impl Viewer {
             buffer,
         };
         let byte = content.editor.selection().head;
-        match self.lsp.query(query, &open, byte) {
+        match self.lsp.query_text(query, &open, byte, text) {
             Ok(ticket) => Some(ticket),
             Err(message) => {
                 if !quiet {
@@ -99,6 +104,27 @@ impl Viewer {
                     }
                 }
                 answer @ Answer::Completion { .. } => self.completion_answer(answer),
+                answer @ Answer::Rename { .. } => self.rename_answer(answer),
+                answer @ Answer::Symbols { .. } => self.symbols_answer(answer),
+                Answer::Failed {
+                    ticket,
+                    query: Query::DocumentSymbols | Query::WorkspaceSymbols,
+                    ..
+                } => self.symbols_failed(ticket),
+                Answer::Failed {
+                    ticket,
+                    query: Query::Rename,
+                    what,
+                } => {
+                    if self
+                        .rename_wanted
+                        .as_ref()
+                        .is_some_and(|(wanted, _)| *wanted == ticket)
+                    {
+                        self.rename_wanted = None;
+                        self.message = Some(format!("O servidor não informou {what}."));
+                    }
+                }
                 Answer::Failed {
                     ticket,
                     query: Query::Completion,
@@ -121,7 +147,7 @@ impl Viewer {
             })
     }
 
-    fn go_to_target(&mut self, targets: &[Target]) {
+    pub(super) fn go_to_target(&mut self, targets: &[Target]) {
         let Some(target) = targets.first() else {
             self.message = Some("Definição não encontrada.".into());
             return;

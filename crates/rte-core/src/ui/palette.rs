@@ -60,13 +60,15 @@ impl PaletteKind {
         }
     }
 
-    /// Tipos que já produzem resultados. Os demais aguardam as bibliotecas
-    /// de símbolos e busca.
+    /// Tipos que já produzem resultados. Os símbolos vêm do frontend (do
+    /// servidor de linguagem); o conteúdo aguarda a biblioteca de busca.
     pub fn is_supported(self) -> bool {
-        !matches!(
-            self,
-            Self::LocalSymbols | Self::ProjectSymbols | Self::Content
-        )
+        !matches!(self, Self::Content)
+    }
+
+    /// Tipos cujos itens o frontend fornece: o núcleo não os calcula.
+    pub fn is_external(self) -> bool {
+        matches!(self, Self::LocalSymbols | Self::ProjectSymbols)
     }
 
     fn parse(query: &str) -> (Self, &str) {
@@ -94,6 +96,9 @@ pub enum PaletteAction {
     GoToLine { line: u32, column: Option<u32> },
     /// Trocar a consulta pelo prefixo de outro tipo.
     SwitchKind(PaletteKind),
+    /// Item fornecido pelo frontend (como um símbolo), pela posição na lista
+    /// dele.
+    Symbol(usize),
 }
 
 /// Resultado apresentado na paleta.

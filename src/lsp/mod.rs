@@ -134,6 +134,20 @@ pub enum Answer {
         items: Vec<Completion>,
         incomplete: bool,
     },
+    /// Trocas de um renomear, por arquivo. `Err` diz por que o editor não
+    /// aplica a resposta (como criar ou renomear arquivos).
+    Rename {
+        ticket: u64,
+        document: DocumentId,
+        revision: u64,
+        changes: Result<Vec<FileEdit>, String>,
+    },
+    /// Símbolos do documento ou do projeto.
+    Symbols {
+        ticket: u64,
+        document: DocumentId,
+        symbols: Vec<Symbol>,
+    },
     /// O servidor recusou o pedido.
     Failed {
         ticket: u64,
@@ -179,12 +193,37 @@ pub struct Completion {
     pub encoding: Encoding,
 }
 
+/// Trocas num arquivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEdit {
+    pub path: PathBuf,
+    pub edits: Vec<(LspRange, String)>,
+    pub encoding: Encoding,
+}
+
+/// Símbolo de um documento ou do projeto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    /// Abreviação do tipo (`fn`, `tipo`…).
+    pub kind: Option<&'static str>,
+    /// Onde ele está: o módulo, o tipo ou a função que o contém.
+    pub container: Option<String>,
+    pub target: Target,
+}
+
 /// Tipo de pedido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Query {
     Hover,
     Definition,
     Completion,
+    /// Renomear o símbolo (com o novo nome em [`Lsp::query_text`]).
+    Rename,
+    /// Símbolos do documento.
+    DocumentSymbols,
+    /// Símbolos do projeto (com a consulta em [`Lsp::query_text`]).
+    WorkspaceSymbols,
 }
 
 impl Query {
@@ -193,6 +232,9 @@ impl Query {
             Self::Hover => "textDocument/hover",
             Self::Definition => "textDocument/definition",
             Self::Completion => "textDocument/completion",
+            Self::Rename => "textDocument/rename",
+            Self::DocumentSymbols => "textDocument/documentSymbol",
+            Self::WorkspaceSymbols => "workspace/symbol",
         }
     }
 
@@ -201,15 +243,19 @@ impl Query {
             Self::Hover => "a documentação",
             Self::Definition => "a definição",
             Self::Completion => "sugestões",
+            Self::Rename => "como renomear",
+            Self::DocumentSymbols | Self::WorkspaceSymbols => "os símbolos",
         }
     }
 }
 
 /// Pedido aguardando resposta.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Pending {
     ticket: u64,
     query: Query,
+    /// Caminho do documento, para símbolos que só trazem a posição.
+    path: Option<PathBuf>,
     document: DocumentId,
     revision: u64,
     byte: usize,
@@ -358,6 +404,16 @@ impl Lsp {
             self.diagnostics
                 .retain(|_, published| published.server != name);
             if let Some(server) = self.servers.remove(name) {
+                // Pedidos sem resposta falham, para a interface não esperar
+                // para sempre.
+                let mut pending: Vec<_> = server.pending.values().cloned().collect();
+                pending.sort_by_key(|pending| pending.ticket);
+                sync.answers
+                    .extend(pending.into_iter().map(|pending| Answer::Failed {
+                        ticket: pending.ticket,
+                        query: pending.query,
+                        what: pending.query.what(),
+                    }));
                 // O processo é encerrado sem segurar a interface.
                 drop(server.stop());
             }
@@ -443,6 +499,28 @@ impl Lsp {
         document: &OpenDocument<'_>,
         byte: usize,
     ) -> Result<u64, String> {
+        self.send(query, document, byte, "")
+    }
+
+    /// Como [`Self::query`], com um texto: o novo nome em
+    /// [`Query::Rename`] e a consulta em [`Query::WorkspaceSymbols`].
+    pub fn query_text(
+        &mut self,
+        query: Query,
+        document: &OpenDocument<'_>,
+        byte: usize,
+        text: &str,
+    ) -> Result<u64, String> {
+        self.send(query, document, byte, text)
+    }
+
+    fn send(
+        &mut self,
+        query: Query,
+        document: &OpenDocument<'_>,
+        byte: usize,
+        text: &str,
+    ) -> Result<u64, String> {
         let Some((spec, language)) = servers::for_path(document.path) else {
             return Err("Nenhum servidor de linguagem para este arquivo.".into());
         };
@@ -460,18 +538,25 @@ impl Lsp {
         // O servidor precisa ver o texto em que a posição foi calculada.
         server.sync_document(document, language);
         let position = diagnostics::LspPosition::from_byte(document.buffer, byte, encoding);
-        let id = server.connection.request(
-            query.method(),
-            json!({
-                "textDocument": { "uri": uri::from_path(document.path) },
-                "position": { "line": position.line, "character": position.character }
-            }),
-        );
+        let text_document = json!({ "uri": uri::from_path(document.path) });
+        let at = json!({ "line": position.line, "character": position.character });
+        let params = match query {
+            Query::Hover | Query::Definition | Query::Completion => {
+                json!({ "textDocument": text_document, "position": at })
+            }
+            Query::Rename => {
+                json!({ "textDocument": text_document, "position": at, "newName": text })
+            }
+            Query::DocumentSymbols => json!({ "textDocument": text_document }),
+            Query::WorkspaceSymbols => json!({ "query": text }),
+        };
+        let id = server.connection.request(query.method(), params);
         server.pending.insert(
             id,
             Pending {
                 ticket,
                 query,
+                path: Some(document.path.to_owned()),
                 document: document.id,
                 revision: document.revision,
                 byte,
@@ -579,6 +664,8 @@ impl Server {
                         "publishDiagnostics": { "relatedInformation": false, "versionSupport": false },
                         "hover": { "contentFormat": ["markdown", "plaintext"] },
                         "definition": { "linkSupport": true },
+                        "rename": { "prepareSupport": false },
+                        "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                         "completion": {
                             "completionItem": {
                                 "snippetSupport": false,
@@ -589,7 +676,12 @@ impl Server {
                         }
                     },
                     "window": { "workDoneProgress": false },
-                    "workspace": { "workspaceFolders": true, "configuration": true }
+                    "workspace": {
+                        "workspaceFolders": true,
+                        "configuration": true,
+                        "symbol": { "dynamicRegistration": false },
+                        "workspaceEdit": { "documentChanges": true, "resourceOperations": [] }
+                    }
                 }
             }),
         );
@@ -636,6 +728,17 @@ impl Server {
                                 revision: pending.revision,
                                 byte: pending.byte,
                                 targets: targets(&value, encoding),
+                            },
+                            Query::Rename => Answer::Rename {
+                                ticket: pending.ticket,
+                                document: pending.document,
+                                revision: pending.revision,
+                                changes: workspace_edit(&value, encoding),
+                            },
+                            Query::DocumentSymbols | Query::WorkspaceSymbols => Answer::Symbols {
+                                ticket: pending.ticket,
+                                document: pending.document,
+                                symbols: symbols(&value, pending.path.as_deref(), encoding),
                             },
                             Query::Completion => {
                                 let (items, incomplete) = completions(&value, encoding);
@@ -899,6 +1002,158 @@ fn targets(value: &Value, encoding: Encoding) -> Vec<Target> {
     }
 }
 
+/// Trocas de um `WorkspaceEdit`, em `changes` ou `documentChanges`.
+fn workspace_edit(value: &Value, encoding: Encoding) -> Result<Vec<FileEdit>, String> {
+    fn text_edits(value: &Value) -> Option<Vec<(LspRange, String)>> {
+        value
+            .as_array()?
+            .iter()
+            .map(|edit| {
+                let range = edit.get("range")?;
+                Some((
+                    LspRange {
+                        start: diagnostics::LspPosition::parse(range.get("start")?)?,
+                        end: diagnostics::LspPosition::parse(range.get("end")?)?,
+                    },
+                    edit.get("newText")?.as_str()?.to_owned(),
+                ))
+            })
+            .collect()
+    }
+    let invalid = || "A resposta do servidor não é um renomear válido.".to_owned();
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    // Cada `TextDocumentEdit` fica separado, na ordem: as faixas de um valem
+    // para o texto deixado pelos anteriores do mesmo arquivo.
+    let mut files: Vec<FileEdit> = Vec::new();
+    let mut push = |path: PathBuf, edits: Vec<(LspRange, String)>| {
+        files.push(FileEdit {
+            path,
+            edits,
+            encoding,
+        });
+    };
+    if let Some(changes) = value.get("documentChanges").and_then(Value::as_array) {
+        for change in changes {
+            if change.get("kind").is_some() {
+                return Err("O servidor quer criar, renomear ou apagar arquivos, o que o editor ainda não faz.".into());
+            }
+            let uri = change
+                .pointer("/textDocument/uri")
+                .and_then(Value::as_str)
+                .ok_or_else(invalid)?;
+            let path = uri::to_path(uri).ok_or_else(invalid)?;
+            push(
+                path,
+                text_edits(change.get("edits").ok_or_else(invalid)?).ok_or_else(invalid)?,
+            );
+        }
+    } else if let Some(changes) = value.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in changes {
+            let path = uri::to_path(uri).ok_or_else(invalid)?;
+            push(path, text_edits(edits).ok_or_else(invalid)?);
+        }
+    }
+    Ok(files)
+}
+
+/// Quantos símbolos a paleta recebe de uma vez.
+const SYMBOLS: usize = 2000;
+
+/// `DocumentSymbol` (em árvore) ou `SymbolInformation`/`WorkspaceSymbol`.
+fn symbols(value: &Value, document: Option<&Path>, encoding: Encoding) -> Vec<Symbol> {
+    fn position(value: Option<&Value>) -> Option<diagnostics::LspPosition> {
+        diagnostics::LspPosition::parse(value?)
+    }
+    fn walk(
+        item: &Value,
+        container: Option<&str>,
+        document: Option<&Path>,
+        encoding: Encoding,
+        out: &mut Vec<Symbol>,
+    ) {
+        if out.len() >= SYMBOLS {
+            return;
+        }
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            return;
+        };
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_u64)
+            .and_then(symbol_kind);
+        let found = if let Some(location) = item.get("location") {
+            // SymbolInformation ou WorkspaceSymbol (este pode vir sem `range`).
+            let path = location
+                .get("uri")
+                .and_then(Value::as_str)
+                .and_then(uri::to_path);
+            path.map(|path| {
+                let range = location.get("range");
+                let start = position(range.and_then(|r| r.get("start"))).unwrap_or_default();
+                let end = position(range.and_then(|r| r.get("end"))).unwrap_or(start);
+                Target {
+                    path,
+                    start,
+                    end,
+                    encoding,
+                }
+            })
+        } else {
+            // DocumentSymbol: no documento pedido, na `selectionRange`.
+            let range = item.get("selectionRange").or_else(|| item.get("range"));
+            match (document, range) {
+                (Some(path), Some(range)) => position(range.get("start")).map(|start| Target {
+                    path: path.to_owned(),
+                    start,
+                    end: position(range.get("end")).unwrap_or(start),
+                    encoding,
+                }),
+                _ => None,
+            }
+        };
+        if let Some(target) = found {
+            let container = item
+                .get("containerName")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .or(container);
+            out.push(Symbol {
+                name: name.to_owned(),
+                kind,
+                container: container.map(str::to_owned),
+                target,
+            });
+        }
+        if let Some(children) = item.get("children").and_then(Value::as_array) {
+            for child in children {
+                walk(child, Some(name), document, encoding, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for item in value.as_array().into_iter().flatten() {
+        walk(item, None, document, encoding, &mut out);
+    }
+    out
+}
+
+/// Abreviação do `SymbolKind`.
+fn symbol_kind(kind: u64) -> Option<&'static str> {
+    Some(match kind {
+        1 => "arq",
+        2..=4 => "mod",
+        5 | 10 | 11 | 23 | 26 => "tipo",
+        6 | 9 | 12 => "fn",
+        7 | 8 => "campo",
+        13 => "var",
+        14 => "const",
+        22 => "membro",
+        _ => return None,
+    })
+}
+
 /// Caracteres de gatilho de `completionProvider`, só os de um caractere.
 fn trigger_characters(capabilities: &Value) -> Vec<char> {
     capabilities
@@ -1128,6 +1383,62 @@ mod tests {
         assert!(!incomplete);
         assert_eq!(plain[0].text, "a");
         assert!(completions(&Value::Null, Encoding::Utf8).0.is_empty());
+    }
+
+    #[test]
+    fn reads_workspace_edits() {
+        let file = "file:///p/src/a.rs";
+        let edit = |line: u32| json!({ "range": { "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 3 } }, "newText": "novo" });
+        let changes = json!({ "changes": { file: [edit(0), edit(2)] } });
+        let files = workspace_edit(&changes, Encoding::Utf8).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, PathBuf::from("/p/src/a.rs"));
+        assert_eq!(files[0].edits.len(), 2);
+        let documents = json!({ "documentChanges": [
+            { "textDocument": { "uri": file, "version": 3 }, "edits": [edit(1)] },
+            { "textDocument": { "uri": "file:///p/src/b.rs", "version": null }, "edits": [edit(4)] }
+        ] });
+        assert_eq!(workspace_edit(&documents, Encoding::Utf8).unwrap().len(), 2);
+        let twice = json!({ "documentChanges": [
+            { "textDocument": { "uri": file, "version": 3 }, "edits": [edit(0)] },
+            { "textDocument": { "uri": file, "version": 4 }, "edits": [edit(5)] }
+        ] });
+        let files = workspace_edit(&twice, Encoding::Utf8).unwrap();
+        assert_eq!(files.len(), 2, "entradas do mesmo arquivo ficam separadas");
+        let create = json!({ "documentChanges": [{ "kind": "rename", "oldUri": file, "newUri": "file:///p/x.rs" }] });
+        assert!(workspace_edit(&create, Encoding::Utf8).is_err());
+        assert!(
+            workspace_edit(
+                &json!({ "changes": { file: [{ "newText": "x" }] } }),
+                Encoding::Utf8
+            )
+            .is_err()
+        );
+        assert_eq!(workspace_edit(&Value::Null, Encoding::Utf8), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn reads_tree_and_flat_symbols() {
+        let range = |line: u32| json!({ "start": { "line": line, "character": 4 }, "end": { "line": line, "character": 8 } });
+        let tree = json!([{
+            "name": "Ponto", "kind": 23, "range": range(0), "selectionRange": range(0),
+            "children": [{ "name": "x", "kind": 8, "range": range(1), "selectionRange": range(1) }]
+        }]);
+        let found = symbols(&tree, Some(Path::new("/p/a.rs")), Encoding::Utf8);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].name, "x");
+        assert_eq!(found[1].container.as_deref(), Some("Ponto"));
+        assert_eq!(found[1].target.start.line, 1);
+        assert_eq!(found[0].kind, Some("tipo"));
+        let flat = json!([
+            { "name": "main", "kind": 12, "location": { "uri": "file:///p/b.rs", "range": range(3) }, "containerName": "" },
+            { "name": "sem_faixa", "kind": 12, "location": { "uri": "file:///p/c.rs" } }
+        ]);
+        let found = symbols(&flat, None, Encoding::Utf16);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].container, None);
+        assert_eq!(found[0].target.path, PathBuf::from("/p/b.rs"));
+        assert_eq!(found[1].target.start.line, 0);
     }
 
     #[test]
