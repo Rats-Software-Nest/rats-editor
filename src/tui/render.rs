@@ -1,5 +1,6 @@
 //! Desenho do visualizador (K.03, K.04, K.07 a K.09).
 
+use super::navigation::HOVER_LINES;
 use super::{
     HIGHLIGHT_DRAW_BUDGET, PALETTE_ROWS, Viewer,
     dialog::DialogView,
@@ -132,6 +133,9 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
             .is_some_and(|bar| bar.replace.is_some() && find_area.height < 2),
     );
     let cursor = draw_text(viewer, text_area, buffer);
+    if let Some(position) = cursor {
+        draw_hover(viewer, text_area, position, buffer);
+    }
     let find_cursor = (find_area.height > 0)
         .then(|| draw_find(viewer, find_area, buffer))
         .flatten();
@@ -1070,6 +1074,82 @@ fn draw_palette(viewer: &Viewer, area: Rect, buffer: &mut Buffer) -> Option<(u16
         }
     }
     Some((typed.min(x + width - 1), y))
+}
+
+/// Caixa do hover (N.2): abaixo da linha do cursor, ou acima se não couber,
+/// com até [`HOVER_LINES`] linhas quebradas na largura.
+fn draw_hover(viewer: &Viewer, area: Rect, cursor: (u16, u16), buffer: &mut Buffer) {
+    let Some(hover) = &viewer.hover else {
+        return;
+    };
+    if viewer.app.state.active() != Some(hover.document) || area.width < 12 || area.height < 4 {
+        return;
+    }
+    let theme = &viewer.theme;
+    let inner = usize::from(area.width.min(82) - 4);
+    let mut lines: Vec<String> = Vec::new();
+    // As quebras de linha separam antes: `sanitize` as trocaria por marcas.
+    for line in hover.text.lines() {
+        let line = line.replace('\t', "    ");
+        lines.extend(hard_wrap(&text::sanitize(&line), inner));
+    }
+    let longest = lines.iter().map(|line| line.width()).max().unwrap_or(0);
+    let max_rows = usize::from(area.height - 2).min(HOVER_LINES);
+    if lines.len() > max_rows {
+        lines.truncate(max_rows);
+        if let Some(last) = lines.last_mut() {
+            *last = "…".into();
+        }
+    }
+    let width = (longest.min(inner) + 4) as u16;
+    let height = lines.len() as u16 + 2;
+    let (x, y) = cursor;
+    let below = y + 1;
+    let top = if below + height <= area.bottom() {
+        below
+    } else {
+        y.saturating_sub(height).max(area.y)
+    };
+    let left = x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(left, top, width, height);
+    let surface = Style::default()
+        .fg(ui(theme, "foreground"))
+        .bg(ui(theme, "surface"));
+    buffer.set_style(rect, surface);
+    ratatui::widgets::Widget::render(
+        ratatui::widgets::Block::bordered()
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .border_style(surface.fg(ui(theme, "border"))),
+        rect,
+        buffer,
+    );
+    for (row, line) in lines.iter().enumerate() {
+        put(
+            buffer,
+            rect.x + 2,
+            rect.y + 1 + row as u16,
+            line,
+            width - 4,
+            surface,
+        );
+    }
+}
+
+/// Quebra uma linha em pedaços de no máximo `width` colunas, sem juntar
+/// espaços (o código mantém o recuo).
+fn hard_wrap(line: &str, width: usize) -> Vec<String> {
+    let mut pieces = vec![String::new()];
+    let mut used = 0;
+    for ch in line.chars() {
+        let w = ch.width().unwrap_or(0);
+        if used + w > width && used > 0 {
+            pieces.push(String::new());
+            used = 0;
+        }
+        pieces.last_mut().unwrap().push(ch);
+        used += w;
+    }
+    pieces
 }
 
 /// Quebra `text` em linhas de no máximo `width` colunas, por palavras.

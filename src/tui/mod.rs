@@ -10,6 +10,7 @@ mod dialog;
 mod find;
 pub mod keys;
 mod mouse;
+mod navigation;
 mod render;
 mod search;
 pub mod text;
@@ -127,6 +128,10 @@ pub struct Viewer {
     last_title: Option<String>,
     /// Servidores de linguagem e diagnósticos (Frente N).
     pub lsp: Lsp,
+    /// Documentação aberta perto do cursor (N.2).
+    pub(crate) hover: Option<navigation::HoverBox>,
+    /// Pontos de antes de cada ida à definição, para Alt+B.
+    jumps: Vec<navigation::Jump>,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -192,6 +197,8 @@ impl Viewer {
             title_sink: None,
             last_title: None,
             lsp: Lsp::disabled(),
+            hover: None,
+            jumps: Vec::new(),
             find: None,
             last_search: Default::default(),
             project_search: Default::default(),
@@ -257,6 +264,13 @@ impl Viewer {
     }
 
     fn handle(&mut self, input: Input) -> Update {
+        // Texto, colagem e cliques também fecham a caixa do hover.
+        if matches!(
+            input,
+            Input::Text(_) | Input::Paste(_) | Input::Mouse { .. }
+        ) {
+            self.hover = None;
+        }
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
                 // A janela manda o texto de Alt+letra (para o AltGr); a letra
@@ -273,6 +287,10 @@ impl Viewer {
                     self.swallow_repeat = false;
                 } else if self.swallow_repeat {
                     return Update::Idle;
+                }
+                // A caixa do hover some na próxima tecla; Esc só a fecha.
+                if self.hover.take().is_some() && chord.key == Key::Escape {
+                    return Update::Draw;
                 }
                 if self.dialog.is_some() {
                     // Tecla segurada não aciona botões nem confirma descartes;
@@ -410,6 +428,9 @@ impl Viewer {
             Action::Replace => self.open_replace(),
             Action::FindNext => self.find_step(rte_text::Direction::Forward),
             Action::NextDiagnostic => self.diagnostic_step(rte_text::Direction::Forward),
+            Action::Hover => self.ask_server(lsp::Query::Hover),
+            Action::Definition => self.ask_server(lsp::Query::Definition),
+            Action::Back => self.jump_back(),
             Action::PreviousDiagnostic => self.diagnostic_step(rte_text::Direction::Backward),
             Action::FindPrevious => self.find_step(rte_text::Direction::Backward),
         }
@@ -1123,7 +1144,9 @@ impl Viewer {
         if let Some(request) = sync.ask {
             self.open_start_server(request);
         }
-        sync.changed || asked || !sync.notices.is_empty()
+        let answered = !sync.answers.is_empty();
+        self.answered(sync.answers);
+        sync.changed || asked || answered || !sync.notices.is_empty()
     }
 
     /// Recebe o título sempre que ele muda (a janela o mostra; o terminal não
@@ -1257,6 +1280,8 @@ mod tests_highlight;
 mod tests_lsp;
 #[cfg(test)]
 mod tests_mouse;
+#[cfg(test)]
+mod tests_navigation;
 #[cfg(test)]
 mod tests_palette;
 #[cfg(test)]

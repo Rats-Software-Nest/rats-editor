@@ -66,6 +66,12 @@ pub enum Action {
     /// F8 e Shift+F8: próximo e anterior diagnóstico (N.1).
     NextDiagnostic,
     PreviousDiagnostic,
+    /// Alt+K: documentação do símbolo sob o cursor (N.2).
+    Hover,
+    /// F12: ir para a definição.
+    Definition,
+    /// Alt+B: voltar ao ponto de antes da definição.
+    Back,
     /// Busca no projeto (L.3): mostra o painel Busca.
     ProjectSearch,
     /// Abre a paleta com uma consulta inicial (`""` arquivos, `">"`
@@ -120,6 +126,9 @@ pub fn classic(chord: Chord) -> Option<Action> {
         (Key::Function(3), false, false) => Some(Action::FindNext),
         (Key::Function(8), false, false) if shift => Some(Action::PreviousDiagnostic),
         (Key::Function(8), false, false) => Some(Action::NextDiagnostic),
+        (Key::Function(12), false, false) => Some(Action::Definition),
+        (Key::Char('k'), false, true) => Some(Action::Hover),
+        (Key::Char('b'), false, true) => Some(Action::Back),
         (Key::Char('n'), true, false) => Some(Action::NewDocument),
         (Key::Char('r'), true, false) => Some(Action::Reload),
         (Key::Char('k'), true, false) => Some(Action::KeepMine),

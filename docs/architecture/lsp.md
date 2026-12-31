@@ -1,8 +1,8 @@
 # Servidores de linguagem (Frente N)
 
 O `rte` conversa com servidores de linguagem pelo LSP 3.17. A parte 1 traz
-diagnósticos; hover, ir para a definição, completar, renomear e os símbolos
-da paleta vêm nas partes seguintes.
+diagnósticos e a parte 2, hover e ir para a definição; completar, renomear e
+os símbolos da paleta vêm nas partes seguintes.
 
 ## Quando um servidor é iniciado
 
@@ -75,10 +75,28 @@ Na tela:
 
 Quando um servidor encerra, os diagnósticos dele são apagados.
 
+## Hover e definição (parte 2)
+
+- **Alt+K** pede `textDocument/hover` na posição do cursor. A resposta
+  (`MarkupContent`, `MarkedString` ou lista) vira texto sem as cercas de
+  código do Markdown e aparece numa caixa abaixo do cursor (ou acima, sem
+  espaço), com até 12 linhas. A próxima tecla fecha a caixa; Esc só fecha.
+  Uma resposta que chega depois de o texto mudar, ou de outro documento
+  ficar ativo, é descartada.
+- **F12** pede `textDocument/definition`. Aceita `Location`, `LocationLink`
+  e listas; abre o arquivo do primeiro destino (mesmo fora do projeto, como
+  a biblioteca padrão) e seleciona o trecho. Com vários destinos, um aviso
+  diz quantos.
+- **Alt+B** volta ao ponto de antes do último salto (pilha de 50); se o
+  documento foi fechado, reabre pelo caminho.
+- Antes de cada pedido, o documento é sincronizado, para a posição valer no
+  texto que o servidor vê. Sem servidor em execução, um aviso explica.
+
 ## Testes
 
 `src/tui/tests_lsp.rs` usa um servidor simulado sobre `std::io::pipe`
 (`lsp::Launcher`): pedido e recusa, modos sem diagnósticos, `deny`,
 diagnósticos na tela e F8, sincronização de edição, salvamento e fechamento,
-e servidor que encerra. O rust-analyzer real foi conferido à mão num
+servidor que encerra, e (`tests_navigation.rs`) hover, respostas vazias ou
+antigas, definição em outro arquivo e volta. O rust-analyzer real foi conferido à mão num
 terminal (`prompts/frente-n-lsp.md`).

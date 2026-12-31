@@ -9,8 +9,9 @@ M, parte 3) espera a máquina do Beck.
 1. **Diagnósticos (este PR):** cliente JSON-RPC, tabela de servidores,
    autorização por execução, sincronização com texto inteiro, diagnósticos
    na tela e F8/Shift+F8.
-2. **Hover e ir para a definição:** `textDocument/hover` num painel ou caixa,
-   F12 para a definição (abrindo o arquivo), voltar com Alt+←.
+2. **Hover e ir para a definição (feita):** Alt+K abre a documentação numa
+   caixa, F12 vai para a definição e Alt+B volta (Alt+← já troca de
+   documento).
 3. **Completar código:** lista sob o cursor, `textEdit`, gatilhos.
 4. **Renomear e ações de código:** com prévia das mudanças em vários arquivos.
 5. **Símbolos `@` e `#` na paleta.**
@@ -24,3 +25,10 @@ M, parte 3) espera a máquina do Beck.
 3. Em alguns segundos a barra mostra `✖ 1 ⚠ 0` e o trecho fica sublinhado.
 4. F8 seleciona o erro e a barra de avisos mostra a mensagem.
 5. Ctrl+Q: o processo do rust-analyzer termina junto.
+
+## Roteiro manual da parte 2
+
+1. No mesmo projeto, com `mod util;` e `util::dobro(2)` em `main.rs`, pôr o
+   cursor em `dobro` e apertar Alt+K: a caixa mostra a assinatura e a
+   documentação.
+2. F12 abre `util.rs` com `dobro` selecionado; Alt+B volta a `main.rs`.

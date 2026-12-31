@@ -45,11 +45,27 @@ pub struct LspPosition {
 }
 
 impl LspPosition {
-    fn parse(value: &Value) -> Option<Self> {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         Some(Self {
             line: u32::try_from(value.get("line")?.as_u64()?).ok()?,
             character: u32::try_from(value.get("character")?.as_u64()?).ok()?,
         })
+    }
+
+    /// Posição de um byte no texto, na unidade negociada.
+    pub fn from_byte(buffer: &Buffer, byte: usize, encoding: Encoding) -> Self {
+        let byte = buffer.floor_char_boundary(byte);
+        let line = buffer.byte_to_line(byte);
+        let start = buffer.line_range(line).start;
+        let before = buffer.slice(start..byte);
+        let character = match encoding {
+            Encoding::Utf8 => before.len(),
+            Encoding::Utf16 => before.encode_utf16().count(),
+        };
+        Self {
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            character: u32::try_from(character).unwrap_or(u32::MAX),
+        }
     }
 
     /// Byte no texto. Colunas além do fim param no fim da linha, linhas além
@@ -169,6 +185,23 @@ mod tests {
             at(99, Encoding::Utf16),
             8,
             "além do fim para no fim da linha"
+        );
+        for byte in [0, 1, 3, 7, 8] {
+            for encoding in [Encoding::Utf8, Encoding::Utf16] {
+                let position = LspPosition::from_byte(&text, byte, encoding);
+                assert_eq!(
+                    position.to_byte(&text, encoding),
+                    byte,
+                    "{byte} {encoding:?}"
+                );
+            }
+        }
+        assert_eq!(
+            LspPosition::from_byte(&text, 10, Encoding::Utf16),
+            LspPosition {
+                line: 1,
+                character: 1
+            }
         );
         let beyond = LspPosition {
             line: 9,

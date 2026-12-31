@@ -102,6 +102,70 @@ pub struct Sync {
     pub notices: Vec<String>,
     /// Diagnósticos ou estado dos servidores mudaram: redesenhar.
     pub changed: bool,
+    /// Respostas a pedidos do usuário (hover, definição).
+    pub answers: Vec<Answer>,
+}
+
+/// Resposta a um pedido feito pelo usuário.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Documentação do símbolo; `None` quando o servidor não tem nada.
+    Hover {
+        document: DocumentId,
+        revision: u64,
+        /// Byte do cursor quando o pedido foi feito.
+        byte: usize,
+        text: Option<String>,
+    },
+    Definition {
+        document: DocumentId,
+        revision: u64,
+        byte: usize,
+        targets: Vec<Target>,
+    },
+    /// O servidor recusou o pedido.
+    Failed { what: &'static str },
+}
+
+/// Lugar no código apontado pelo servidor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub path: PathBuf,
+    pub start: diagnostics::LspPosition,
+    pub end: diagnostics::LspPosition,
+    pub encoding: Encoding,
+}
+
+/// Tipo de pedido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Query {
+    Hover,
+    Definition,
+}
+
+impl Query {
+    fn method(self) -> &'static str {
+        match self {
+            Self::Hover => "textDocument/hover",
+            Self::Definition => "textDocument/definition",
+        }
+    }
+
+    fn what(self) -> &'static str {
+        match self {
+            Self::Hover => "a documentação",
+            Self::Definition => "a definição",
+        }
+    }
+}
+
+/// Pedido aguardando resposta.
+#[derive(Debug, Clone, Copy)]
+struct Pending {
+    query: Query,
+    document: DocumentId,
+    revision: u64,
+    byte: usize,
 }
 
 /// Contexto de uma sincronização.
@@ -210,6 +274,7 @@ impl Lsp {
                 match event {
                     Event::Message(message) => match server.handle(message) {
                         Handled::Nothing => {}
+                        Handled::Answer(answer) => sync.answers.push(answer),
                         Handled::Refused => {
                             closed.push((*name, "recusou a inicialização"));
                             break;
@@ -318,6 +383,49 @@ impl Lsp {
         }
     }
 
+    /// Pede ao servidor do documento a documentação ou a definição do que
+    /// está em `byte`. A resposta chega numa sincronização seguinte, em
+    /// [`Sync::answers`]. `Err` explica por que não deu para pedir.
+    pub fn query(
+        &mut self,
+        query: Query,
+        document: &OpenDocument<'_>,
+        byte: usize,
+    ) -> Result<(), String> {
+        let Some((spec, language)) = servers::for_path(document.path) else {
+            return Err("Nenhum servidor de linguagem para este arquivo.".into());
+        };
+        let Some(server) = self.servers.get_mut(spec.name) else {
+            return Err(format!("{} não está em execução.", spec.name));
+        };
+        let State::Ready(encoding) = server.state else {
+            return Err(format!("{} ainda está iniciando.", spec.name));
+        };
+        if !document.path.starts_with(&server.root) {
+            return Err("O arquivo está fora do projeto do servidor de linguagem.".into());
+        }
+        // O servidor precisa ver o texto em que a posição foi calculada.
+        server.sync_document(document, language);
+        let position = diagnostics::LspPosition::from_byte(document.buffer, byte, encoding);
+        let id = server.connection.request(
+            query.method(),
+            json!({
+                "textDocument": { "uri": uri::from_path(document.path) },
+                "position": { "line": position.line, "character": position.character }
+            }),
+        );
+        server.pending.insert(
+            id,
+            Pending {
+                query,
+                document: document.id,
+                revision: document.revision,
+                byte,
+            },
+        );
+        Ok(())
+    }
+
     /// O usuário recusou: não pergunta de novo nesta sessão.
     pub fn deny(&mut self, id: AuthorizationId) {
         if let Some((spec, _)) = self.asked.remove(&id) {
@@ -359,6 +467,7 @@ enum State {
 /// Resultado de uma mensagem do servidor.
 enum Handled {
     Nothing,
+    Answer(Answer),
     /// O servidor respondeu `initialize` com erro.
     Refused,
     Diagnostics(PathBuf, Vec<Diagnostic>),
@@ -381,6 +490,7 @@ struct Server {
     child: Option<Child>,
     state: State,
     documents: HashMap<DocumentId, Synced>,
+    pending: HashMap<u64, Pending>,
 }
 
 impl Server {
@@ -416,6 +526,7 @@ impl Server {
             child: launched.child,
             state: State::Initializing(id),
             documents: HashMap::new(),
+            pending: HashMap::new(),
         }
     }
 
@@ -430,6 +541,28 @@ impl Server {
     fn handle(&mut self, message: Incoming) -> Handled {
         match message {
             Incoming::Response { id, result } => {
+                if let Some(pending) = self.pending.remove(&id) {
+                    let encoding = self.encoding();
+                    return Handled::Answer(match result {
+                        Err(_) => Answer::Failed {
+                            what: pending.query.what(),
+                        },
+                        Ok(value) => match pending.query {
+                            Query::Hover => Answer::Hover {
+                                document: pending.document,
+                                revision: pending.revision,
+                                byte: pending.byte,
+                                text: hover_text(&value),
+                            },
+                            Query::Definition => Answer::Definition {
+                                document: pending.document,
+                                revision: pending.revision,
+                                byte: pending.byte,
+                                targets: targets(&value, encoding),
+                            },
+                        },
+                    });
+                }
                 if self.state == State::Initializing(id) {
                     match result {
                         Ok(value) => {
@@ -510,45 +643,61 @@ impl Server {
             }
         }
         for (document, language) in mine {
-            let uri = uri::from_path(document.path);
-            match self.documents.get_mut(&document.id) {
-                None => {
+            self.sync_document(document, language);
+        }
+    }
+
+    /// Abre ou atualiza um documento no servidor.
+    fn sync_document(&mut self, document: &OpenDocument<'_>, language: &str) {
+        // Documento salvo com outro nome: fecha o caminho antigo e abre o novo.
+        if let Some(synced) = self.documents.get(&document.id)
+            && synced.path != document.path
+        {
+            let old = uri::from_path(&synced.path);
+            self.documents.remove(&document.id);
+            self.connection.notify(
+                "textDocument/didClose",
+                json!({ "textDocument": { "uri": old } }),
+            );
+        }
+        let uri = uri::from_path(document.path);
+        match self.documents.get_mut(&document.id) {
+            None => {
+                self.connection.notify(
+                    "textDocument/didOpen",
+                    json!({ "textDocument": {
+                        "uri": uri, "languageId": language, "version": 1,
+                        "text": document.buffer.text()
+                    } }),
+                );
+                self.documents.insert(
+                    document.id,
+                    Synced {
+                        path: document.path.to_path_buf(),
+                        version: 1,
+                        revision: document.revision,
+                        stamp: document.stamp,
+                    },
+                );
+            }
+            Some(synced) => {
+                if synced.revision != document.revision {
+                    synced.version += 1;
+                    synced.revision = document.revision;
                     self.connection.notify(
-                        "textDocument/didOpen",
-                        json!({ "textDocument": {
-                            "uri": uri, "languageId": language, "version": 1,
-                            "text": document.buffer.text()
-                        } }),
-                    );
-                    self.documents.insert(
-                        document.id,
-                        Synced {
-                            path: document.path.to_path_buf(),
-                            version: 1,
-                            revision: document.revision,
-                            stamp: document.stamp,
-                        },
+                        "textDocument/didChange",
+                        json!({
+                            "textDocument": { "uri": uri, "version": synced.version },
+                            "contentChanges": [{ "text": document.buffer.text() }]
+                        }),
                     );
                 }
-                Some(synced) => {
-                    if synced.revision != document.revision {
-                        synced.version += 1;
-                        synced.revision = document.revision;
-                        self.connection.notify(
-                            "textDocument/didChange",
-                            json!({
-                                "textDocument": { "uri": uri, "version": synced.version },
-                                "contentChanges": [{ "text": document.buffer.text() }]
-                            }),
-                        );
-                    }
-                    if synced.stamp != document.stamp {
-                        synced.stamp = document.stamp;
-                        self.connection.notify(
-                            "textDocument/didSave",
-                            json!({ "textDocument": { "uri": uri } }),
-                        );
-                    }
+                if synced.stamp != document.stamp {
+                    synced.stamp = document.stamp;
+                    self.connection.notify(
+                        "textDocument/didSave",
+                        json!({ "textDocument": { "uri": uri } }),
+                    );
                 }
             }
         }
@@ -596,5 +745,111 @@ impl Server {
             let _ = child.kill();
             let _ = child.wait();
         })
+    }
+}
+
+/// Texto do hover: `MarkupContent`, `MarkedString` ou uma lista deles. As
+/// cercas de código do Markdown saem; o resto fica como veio.
+fn hover_text(value: &Value) -> Option<String> {
+    fn piece(value: &Value) -> Option<String> {
+        match value {
+            Value::String(text) => Some(text.clone()),
+            Value::Object(object) => object.get("value")?.as_str().map(str::to_owned),
+            _ => None,
+        }
+    }
+    let contents = value.get("contents")?;
+    let pieces: Vec<String> = match contents {
+        Value::Array(items) => items.iter().filter_map(piece).collect(),
+        other => piece(other).into_iter().collect(),
+    };
+    // Sem as cercas, e sem linhas em branco seguidas que elas deixam.
+    let mut lines: Vec<&str> = Vec::new();
+    let joined = pieces.join("\n\n");
+    for line in joined.lines() {
+        if line.trim_start().starts_with("```") {
+            continue;
+        }
+        if line.trim().is_empty() && lines.last().is_none_or(|last| last.trim().is_empty()) {
+            continue;
+        }
+        lines.push(line);
+    }
+    let text = lines.join("\n");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Destinos de `textDocument/definition`: `Location`, `LocationLink` ou uma
+/// lista de um deles. URIs que não são arquivos locais ficam de fora.
+fn targets(value: &Value, encoding: Encoding) -> Vec<Target> {
+    fn one(value: &Value, encoding: Encoding) -> Option<Target> {
+        let (uri, range) = match value.get("targetUri") {
+            Some(uri) => (
+                uri,
+                value
+                    .get("targetSelectionRange")
+                    .or_else(|| value.get("targetRange"))?,
+            ),
+            None => (value.get("uri")?, value.get("range")?),
+        };
+        Some(Target {
+            path: uri::to_path(uri.as_str()?)?,
+            start: diagnostics::LspPosition::parse(range.get("start")?)?,
+            end: diagnostics::LspPosition::parse(range.get("end")?)?,
+            encoding,
+        })
+    }
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|item| one(item, encoding))
+            .collect(),
+        Value::Null => Vec::new(),
+        other => one(other, encoding).into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_every_shape_of_hover() {
+        let markup = json!({ "contents": { "kind": "markdown", "value": "```rust\nfn main()\n```\n\nPonto de entrada." } });
+        assert_eq!(
+            hover_text(&markup).as_deref(),
+            Some("fn main()\n\nPonto de entrada.")
+        );
+        let list = json!({ "contents": ["texto", { "language": "rust", "value": "u32" }] });
+        assert_eq!(hover_text(&list).as_deref(), Some("texto\n\nu32"));
+        let fenced = json!({ "contents": { "kind": "markdown", "value": "```rust\nmod a\n```\n\n```rust\nfn b()\n```\n\n\nDoc." } });
+        assert_eq!(
+            hover_text(&fenced).as_deref(),
+            Some("mod a\n\nfn b()\n\nDoc.")
+        );
+        assert_eq!(hover_text(&json!({ "contents": "" })), None);
+        assert_eq!(hover_text(&Value::Null), None);
+    }
+
+    #[test]
+    fn reads_locations_and_links() {
+        let range =
+            json!({ "start": { "line": 1, "character": 2 }, "end": { "line": 1, "character": 5 } });
+        let location = json!({ "uri": "file:///p/a.rs", "range": range });
+        let link = json!({
+            "targetUri": "file:///p/b.rs",
+            "targetRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 0 } },
+            "targetSelectionRange": range
+        });
+        let found = targets(
+            &json!([location, link, { "uri": "https://x", "range": range }]),
+            Encoding::Utf8,
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].path, PathBuf::from("/p/b.rs"));
+        assert_eq!((found[1].start.character, found[1].end.character), (2, 5));
+        assert_eq!(targets(&location, Encoding::Utf16).len(), 1);
+        assert!(targets(&Value::Null, Encoding::Utf8).is_empty());
     }
 }
