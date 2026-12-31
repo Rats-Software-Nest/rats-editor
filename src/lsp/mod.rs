@@ -123,8 +123,23 @@ pub enum Answer {
         byte: usize,
         targets: Vec<Target>,
     },
+    /// Sugestões para completar; `incomplete` pede um novo pedido a cada
+    /// letra digitada.
+    Completion {
+        /// Número devolvido por [`Lsp::query`].
+        ticket: u64,
+        document: DocumentId,
+        revision: u64,
+        byte: usize,
+        items: Vec<Completion>,
+        incomplete: bool,
+    },
     /// O servidor recusou o pedido.
-    Failed { what: &'static str },
+    Failed {
+        ticket: u64,
+        query: Query,
+        what: &'static str,
+    },
 }
 
 /// Lugar no código apontado pelo servidor.
@@ -136,11 +151,40 @@ pub struct Target {
     pub encoding: Encoding,
 }
 
+/// Trecho do documento numa resposta, nas unidades negociadas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LspRange {
+    pub start: diagnostics::LspPosition,
+    pub end: diagnostics::LspPosition,
+}
+
+/// Uma sugestão para completar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completion {
+    pub label: String,
+    /// Detalhe curto, como a assinatura.
+    pub detail: Option<String>,
+    /// Abreviação do tipo (`fn`, `var`, `tipo`…).
+    pub kind: Option<&'static str>,
+    /// Texto usado para filtrar enquanto se digita.
+    pub filter: String,
+    /// Texto usado para ordenar.
+    pub sort: String,
+    /// Texto que entra no documento.
+    pub text: String,
+    /// Trecho que o texto substitui; sem ele, a palavra antes do cursor.
+    pub range: Option<LspRange>,
+    /// Outras trocas, como um `use` acrescentado no topo.
+    pub additional: Vec<(LspRange, String)>,
+    pub encoding: Encoding,
+}
+
 /// Tipo de pedido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Query {
     Hover,
     Definition,
+    Completion,
 }
 
 impl Query {
@@ -148,6 +192,7 @@ impl Query {
         match self {
             Self::Hover => "textDocument/hover",
             Self::Definition => "textDocument/definition",
+            Self::Completion => "textDocument/completion",
         }
     }
 
@@ -155,6 +200,7 @@ impl Query {
         match self {
             Self::Hover => "a documentação",
             Self::Definition => "a definição",
+            Self::Completion => "sugestões",
         }
     }
 }
@@ -162,6 +208,7 @@ impl Query {
 /// Pedido aguardando resposta.
 #[derive(Debug, Clone, Copy)]
 struct Pending {
+    ticket: u64,
     query: Query,
     document: DocumentId,
     revision: u64,
@@ -189,6 +236,8 @@ pub struct Lsp {
     declined: HashSet<&'static str>,
     diagnostics: HashMap<PathBuf, Published>,
     find_program: fn(&str) -> Option<PathBuf>,
+    /// Último número dado a um pedido.
+    tickets: u64,
 }
 
 /// Diagnósticos de um arquivo e quem os mandou.
@@ -217,6 +266,7 @@ impl Lsp {
             declined: HashSet::new(),
             diagnostics: HashMap::new(),
             find_program: servers::find_program,
+            tickets: 0,
         }
     }
 
@@ -385,16 +435,19 @@ impl Lsp {
 
     /// Pede ao servidor do documento a documentação ou a definição do que
     /// está em `byte`. A resposta chega numa sincronização seguinte, em
-    /// [`Sync::answers`]. `Err` explica por que não deu para pedir.
+    /// [`Sync::answers`], com o número devolvido aqui. `Err` explica por que
+    /// não deu para pedir.
     pub fn query(
         &mut self,
         query: Query,
         document: &OpenDocument<'_>,
         byte: usize,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let Some((spec, language)) = servers::for_path(document.path) else {
             return Err("Nenhum servidor de linguagem para este arquivo.".into());
         };
+        self.tickets += 1;
+        let ticket = self.tickets;
         let Some(server) = self.servers.get_mut(spec.name) else {
             return Err(format!("{} não está em execução.", spec.name));
         };
@@ -417,13 +470,22 @@ impl Lsp {
         server.pending.insert(
             id,
             Pending {
+                ticket,
                 query,
                 document: document.id,
                 revision: document.revision,
                 byte,
             },
         );
-        Ok(())
+        Ok(ticket)
+    }
+
+    /// Caracteres que pedem sugestões neste arquivo, se o servidor está pronto.
+    pub fn completion_triggers(&self, path: &Path) -> &[char] {
+        servers::for_path(path)
+            .and_then(|(spec, _)| self.servers.get(spec.name))
+            .filter(|server| matches!(server.state, State::Ready(_)))
+            .map_or(&[], |server| server.triggers.as_slice())
     }
 
     /// O usuário recusou: não pergunta de novo nesta sessão.
@@ -491,6 +553,8 @@ struct Server {
     state: State,
     documents: HashMap<DocumentId, Synced>,
     pending: HashMap<u64, Pending>,
+    /// Caracteres que pedem sugestões ao serem digitados (como `.`).
+    triggers: Vec<char>,
 }
 
 impl Server {
@@ -512,7 +576,17 @@ impl Server {
                     "general": { "positionEncodings": ["utf-8", "utf-16"] },
                     "textDocument": {
                         "synchronization": { "didSave": true, "dynamicRegistration": false },
-                        "publishDiagnostics": { "relatedInformation": false, "versionSupport": false }
+                        "publishDiagnostics": { "relatedInformation": false, "versionSupport": false },
+                        "hover": { "contentFormat": ["markdown", "plaintext"] },
+                        "definition": { "linkSupport": true },
+                        "completion": {
+                            "completionItem": {
+                                "snippetSupport": false,
+                                "insertReplaceSupport": false,
+                                "documentationFormat": ["plaintext"]
+                            },
+                            "contextSupport": false
+                        }
                     },
                     "window": { "workDoneProgress": false },
                     "workspace": { "workspaceFolders": true, "configuration": true }
@@ -527,6 +601,7 @@ impl Server {
             state: State::Initializing(id),
             documents: HashMap::new(),
             pending: HashMap::new(),
+            triggers: Vec::new(),
         }
     }
 
@@ -545,6 +620,8 @@ impl Server {
                     let encoding = self.encoding();
                     return Handled::Answer(match result {
                         Err(_) => Answer::Failed {
+                            ticket: pending.ticket,
+                            query: pending.query,
                             what: pending.query.what(),
                         },
                         Ok(value) => match pending.query {
@@ -560,6 +637,17 @@ impl Server {
                                 byte: pending.byte,
                                 targets: targets(&value, encoding),
                             },
+                            Query::Completion => {
+                                let (items, incomplete) = completions(&value, encoding);
+                                Answer::Completion {
+                                    ticket: pending.ticket,
+                                    document: pending.document,
+                                    revision: pending.revision,
+                                    byte: pending.byte,
+                                    items,
+                                    incomplete,
+                                }
+                            }
                         },
                     });
                 }
@@ -568,6 +656,7 @@ impl Server {
                         Ok(value) => {
                             let capabilities = value.get("capabilities").unwrap_or(&Value::Null);
                             self.state = State::Ready(Encoding::negotiated(capabilities));
+                            self.triggers = trigger_characters(capabilities);
                             self.connection.notify("initialized", json!({}));
                         }
                         Err(_) => {
@@ -810,9 +899,252 @@ fn targets(value: &Value, encoding: Encoding) -> Vec<Target> {
     }
 }
 
+/// Caracteres de gatilho de `completionProvider`, só os de um caractere.
+fn trigger_characters(capabilities: &Value) -> Vec<char> {
+    capabilities
+        .pointer("/completionProvider/triggerCharacters")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|text| {
+            let mut chars = text.chars();
+            let first = chars.next()?;
+            chars.next().is_none().then_some(first)
+        })
+        .collect()
+}
+
+/// Sugestões para completar: no máximo tantas.
+const COMPLETIONS: usize = 1000;
+
+/// Itens de `CompletionList` ou de uma lista simples.
+fn completions(value: &Value, encoding: Encoding) -> (Vec<Completion>, bool) {
+    let (items, incomplete) = match value {
+        Value::Array(items) => (items.as_slice(), false),
+        Value::Object(_) => (
+            value
+                .get("items")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice),
+            value
+                .get("isIncomplete")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ),
+        _ => (&[][..], false),
+    };
+    let items = items
+        .iter()
+        .take(COMPLETIONS)
+        .filter_map(|item| completion(item, encoding))
+        .collect();
+    (items, incomplete)
+}
+
+fn completion(item: &Value, encoding: Encoding) -> Option<Completion> {
+    fn parse_range(value: &Value) -> Option<LspRange> {
+        Some(LspRange {
+            start: diagnostics::LspPosition::parse(value.get("start")?)?,
+            end: diagnostics::LspPosition::parse(value.get("end")?)?,
+        })
+    }
+    let label = item.get("label")?.as_str()?.to_owned();
+    let snippet = item.get("insertTextFormat").and_then(Value::as_u64) == Some(2);
+    let edit = item.get("textEdit");
+    let (text, range) = match edit {
+        Some(edit) => {
+            let target = edit.get("range").or_else(|| edit.get("insert"))?;
+            (
+                edit.get("newText")?.as_str()?.to_owned(),
+                Some(parse_range(target)?),
+            )
+        }
+        None => (
+            item.get("insertText")
+                .and_then(Value::as_str)
+                .unwrap_or(&label)
+                .to_owned(),
+            None,
+        ),
+    };
+    let text = if snippet { strip_snippet(&text) } else { text };
+    let additional = item
+        .get("additionalTextEdits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|edit| {
+            Some((
+                parse_range(edit.get("range")?)?,
+                edit.get("newText")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    let text_field = |name: &str| item.get(name).and_then(Value::as_str).map(str::to_owned);
+    Some(Completion {
+        detail: text_field("detail").filter(|detail| !detail.is_empty()),
+        kind: item.get("kind").and_then(Value::as_u64).and_then(kind_name),
+        filter: text_field("filterText").unwrap_or_else(|| label.clone()),
+        sort: text_field("sortText").unwrap_or_else(|| label.clone()),
+        label,
+        text,
+        range,
+        additional,
+        encoding,
+    })
+}
+
+/// Tira de um snippet os marcadores (`$0`, `${1:x}` vira `x`, `${1|a,b|}`
+/// vira `a`); o editor ainda não navega entre eles.
+fn strip_snippet(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    snippet_part(&mut text.chars().peekable(), &mut out, false);
+    out
+}
+
+/// Lê até o fim, ou até o `}` que fecha o marcador quando `nested`.
+fn snippet_part(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    out: &mut String,
+    nested: bool,
+) {
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            '}' if nested => return,
+            '$' if chars.peek().is_some_and(char::is_ascii_digit) => {
+                while chars.peek().is_some_and(char::is_ascii_digit) {
+                    chars.next();
+                }
+            }
+            '$' if chars.peek() == Some(&'{') => {
+                chars.next();
+                while chars
+                    .peek()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+                {
+                    chars.next();
+                }
+                match chars.next() {
+                    Some(':') => snippet_part(chars, out, true),
+                    Some('|') => {
+                        // Primeira opção; o resto até `|}` some.
+                        let mut first = true;
+                        while let Some(c) = chars.next() {
+                            match c {
+                                '\\' => {
+                                    if let Some(next) = chars.next()
+                                        && first
+                                    {
+                                        out.push(next);
+                                    }
+                                }
+                                ',' => first = false,
+                                '|' => {
+                                    if chars.peek() == Some(&'}') {
+                                        chars.next();
+                                    }
+                                    break;
+                                }
+                                c if first => out.push(c),
+                                _ => {}
+                            }
+                        }
+                    }
+                    // `${1}` ou fim inesperado.
+                    _ => {}
+                }
+            }
+            c => out.push(c),
+        }
+    }
+}
+
+/// Abreviação do `CompletionItemKind`.
+fn kind_name(kind: u64) -> Option<&'static str> {
+    Some(match kind {
+        2..=4 => "fn",
+        5 => "campo",
+        6 => "var",
+        7 | 8 | 22 | 25 => "tipo",
+        9 => "mod",
+        10 => "prop",
+        13 => "enum",
+        14 => "chave",
+        15 => "trecho",
+        17 => "arq",
+        19 => "pasta",
+        20 => "item",
+        21 => "const",
+        23 => "evento",
+        24 => "op",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_completion_lists_and_text_edits() {
+        let list = json!({
+            "isIncomplete": true,
+            "items": [
+                {
+                    "label": "len",
+                    "kind": 2,
+                    "detail": "fn(&self) -> usize",
+                    "textEdit": {
+                        "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 6 } },
+                        "newText": "len()"
+                    },
+                    "additionalTextEdits": [{
+                        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
+                        "newText": "use x;\n"
+                    }],
+                    "sortText": "0001"
+                },
+                { "label": "push", "insertText": "push($1)$0", "insertTextFormat": 2, "filterText": "push" },
+                { "detail": "sem rótulo" }
+            ]
+        });
+        let (items, incomplete) = completions(&list, Encoding::Utf16);
+        assert!(incomplete);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].text, "len()");
+        assert_eq!(items[0].kind, Some("fn"));
+        assert_eq!(items[0].sort, "0001");
+        assert_eq!(items[0].range.unwrap().start.character, 4);
+        assert_eq!(items[0].additional.len(), 1);
+        assert_eq!(items[1].text, "push()");
+        assert_eq!(items[1].range, None);
+        let (plain, incomplete) = completions(&json!([{ "label": "a" }]), Encoding::Utf8);
+        assert!(!incomplete);
+        assert_eq!(plain[0].text, "a");
+        assert!(completions(&Value::Null, Encoding::Utf8).0.is_empty());
+    }
+
+    #[test]
+    fn strips_snippet_markers() {
+        assert_eq!(strip_snippet("foo($1, ${2:bar})$0"), "foo(, bar)");
+        assert_eq!(strip_snippet("${1|a,b|} \\$x"), "a $x");
+        assert_eq!(strip_snippet("${1:foo ${2:bar}}!"), "foo bar!");
+        assert_eq!(strip_snippet("${1}x"), "x");
+    }
+
+    #[test]
+    fn reads_single_character_triggers() {
+        let capabilities =
+            json!({ "completionProvider": { "triggerCharacters": [".", "::", ":", ""] } });
+        assert_eq!(trigger_characters(&capabilities), vec!['.', ':']);
+        assert!(trigger_characters(&json!({})).is_empty());
+    }
 
     #[test]
     fn reads_every_shape_of_hover() {

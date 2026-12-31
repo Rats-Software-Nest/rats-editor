@@ -35,13 +35,20 @@ impl Viewer {
     /// Alt+K e F12: pede ao servidor o que está sob o cursor.
     pub(super) fn ask_server(&mut self, query: Query) {
         self.hover = None;
+        self.close_completion();
+        self.send_query(query, false);
+    }
+
+    /// Envia o pedido na posição do cursor. Com `quiet`, uma recusa não vira
+    /// aviso. Devolve o número do pedido, se ele saiu.
+    pub(super) fn send_query(&mut self, query: Query, quiet: bool) -> Option<u64> {
         let state = &self.app.state;
-        let Some(document) = state.active_document() else {
-            return;
-        };
+        let document = state.active_document()?;
         let (Some(path), Some(content)) = (document.path(), self.texts.get(document.id())) else {
-            self.message = Some("Salve o documento para usar o servidor de linguagem.".into());
-            return;
+            if !quiet {
+                self.message = Some("Salve o documento para usar o servidor de linguagem.".into());
+            }
+            return None;
         };
         let buffer = content.editor.buffer();
         let open = lsp::OpenDocument {
@@ -52,8 +59,14 @@ impl Viewer {
             buffer,
         };
         let byte = content.editor.selection().head;
-        if let Err(message) = self.lsp.query(query, &open, byte) {
-            self.message = Some(message);
+        match self.lsp.query(query, &open, byte) {
+            Ok(ticket) => Some(ticket),
+            Err(message) => {
+                if !quiet {
+                    self.message = Some(message);
+                }
+                None
+            }
         }
     }
 
@@ -85,7 +98,13 @@ impl Viewer {
                         self.go_to_target(&targets);
                     }
                 }
-                Answer::Failed { what } => {
+                answer @ Answer::Completion { .. } => self.completion_answer(answer),
+                Answer::Failed {
+                    ticket,
+                    query: Query::Completion,
+                    ..
+                } => self.completion_failed(ticket),
+                Answer::Failed { what, .. } => {
                     self.message = Some(format!("O servidor não informou {what}."));
                 }
             }

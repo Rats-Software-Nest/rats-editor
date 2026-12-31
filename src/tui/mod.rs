@@ -5,6 +5,7 @@
 //! em pânico. O editor mostra, edita e salva documentos com abas, explorador,
 //! números de linha, realce, paleta, barra de status, avisos e diálogos.
 
+mod completion;
 mod diagnostics;
 mod dialog;
 mod find;
@@ -132,6 +133,11 @@ pub struct Viewer {
     pub(crate) hover: Option<navigation::HoverBox>,
     /// Pontos de antes de cada ida à definição, para Alt+B.
     jumps: Vec<navigation::Jump>,
+    /// Lista de sugestões aberta (N.3).
+    pub(crate) completion: Option<completion::CompletionMenu>,
+    /// Último pedido de sugestões, e se foi feito à mão: só a resposta dele
+    /// abre a lista.
+    completion_wanted: Option<(u64, bool)>,
     /// Realce de sintaxe por documento, com o caminho usado para escolher a
     /// gramática (K.05).
     pub(crate) highlights: std::cell::RefCell<HashMap<DocumentId, (Option<PathBuf>, Highlighter)>>,
@@ -199,6 +205,8 @@ impl Viewer {
             lsp: Lsp::disabled(),
             hover: None,
             jumps: Vec::new(),
+            completion: None,
+            completion_wanted: None,
             find: None,
             last_search: Default::default(),
             project_search: Default::default(),
@@ -271,6 +279,10 @@ impl Viewer {
         ) {
             self.hover = None;
         }
+        // Colagem e cliques fecham a lista de sugestões.
+        if matches!(input, Input::Paste(_) | Input::Mouse { .. }) {
+            self.close_completion();
+        }
         match input {
             Input::Key(chord, state @ (KeyState::Press | KeyState::Repeat)) => {
                 // A janela manda o texto de Alt+letra (para o AltGr); a letra
@@ -305,10 +317,16 @@ impl Viewer {
                     // Tratada pelo painel de busca no projeto.
                 } else if self.find_active() && self.find_key(chord, state == KeyState::Repeat) {
                     // Tratada pela barra de busca.
+                } else if !self.panel_focused() && self.completion_key(chord) {
+                    // Tratada pela lista de sugestões.
                 } else if let Some(action) = keys::classic(chord)
                     && !(self.find_active() && keys::edits_text(&action))
                 {
+                    let complete = action == Action::Complete;
                     self.act(action, state == KeyState::Repeat);
+                    if !complete {
+                        self.completion_after_edit();
+                    }
                 }
                 Update::Draw
             }
@@ -429,6 +447,7 @@ impl Viewer {
             Action::FindNext => self.find_step(rte_text::Direction::Forward),
             Action::NextDiagnostic => self.diagnostic_step(rte_text::Direction::Forward),
             Action::Hover => self.ask_server(lsp::Query::Hover),
+            Action::Complete => self.request_completion(true),
             Action::Definition => self.ask_server(lsp::Query::Definition),
             Action::Back => self.jump_back(),
             Action::PreviousDiagnostic => self.diagnostic_step(rte_text::Direction::Backward),
@@ -558,6 +577,12 @@ impl Viewer {
             self.message = Some(self.describe(&error));
         }
         self.follow_cursor(id);
+        if self.completion.is_some() {
+            self.completion_after_edit();
+        }
+        if self.completion.is_none() {
+            self.completion_trigger(&printable);
+        }
     }
 
     /// Escolhe e executa o resultado `index` da paleta (clique, K.10).
@@ -1270,6 +1295,8 @@ impl View<()> for Viewer {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_completion;
 #[cfg(test)]
 mod tests_edit;
 #[cfg(test)]
