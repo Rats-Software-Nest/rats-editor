@@ -1,13 +1,10 @@
 # rats-editor
 
-`rte` é o ponto de entrada do editor nativo de texto e código do ecossistema rats.
-Nesta versão de desenvolvimento, o CLI analisa os argumentos e inicializa o estado com
-o modo de interface, o frontend e o perfil de edição selecionados. O estado central
-modela ciclo de vida, documentos abertos, alterações não salvas e confirmações.
-As configurações são tipadas, validadas e resolvidas em camadas em memória, e a
-interface lógica descreve painéis, foco, grupos, paleta e explorador para os frontends.
-Erros têm códigos estáveis, logs omitem dados sensíveis e operações externas exigem
-autorização.
+`rte` é o editor nativo de texto e código do ecossistema rats. Ele abre no terminal
+ou numa janela própria, lê e salva arquivos, tem oito modos de interface, paleta de
+comandos, realce de sintaxe, busca no arquivo e no projeto e servidores de
+linguagem (LSP) iniciados só com autorização. O [README](https://github.com/Rats-Software-Nest/rats-editor#readme)
+lista o que funciona hoje.
 
 ```{toctree}
 :maxdepth: 2

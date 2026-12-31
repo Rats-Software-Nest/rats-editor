@@ -28,7 +28,7 @@ caminho, até o separador `--`. Quando o parser encontra `-h`/`--help` ou
 | Código | Resultado |
 | --- | --- |
 | `0` | Ajuda ou versão emitida. |
-| `1` | Falha de configuração, inicialização ou saída. Nesta fase, TUI e GUI retornam indisponibilidade. |
+| `1` | Falha de configuração, inicialização ou saída, como `--gui` sem sessão gráfica. |
 | `2` | Opção desconhecida, conflito, valor ausente ou inválido, ou caminho excedente. |
 
 ## Diagnóstico e destino de logs

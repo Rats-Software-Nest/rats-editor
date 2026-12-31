@@ -94,3 +94,43 @@ fn the_title_follows_the_active_document() {
     viewer.update(Event::Tick);
     assert_eq!(titles.borrow().len(), count);
 }
+
+/// Célula do cursor e se ela está com as cores trocadas.
+fn cursor_cell(viewer: &Viewer) -> ((u16, u16), bool) {
+    use ratatui::{
+        Terminal,
+        backend::{Backend, TestBackend},
+        style::Modifier,
+    };
+    let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+    terminal.draw(|frame| viewer.draw(frame)).unwrap();
+    let position = terminal.backend_mut().get_cursor_position().unwrap();
+    let cell = &terminal.backend().buffer()[(position.x, position.y)];
+    (
+        (position.x, position.y),
+        cell.modifier.contains(Modifier::REVERSED),
+    )
+}
+
+#[test]
+fn the_window_draws_the_text_cursor_as_a_block() {
+    let fixture = Fixture::new();
+    let mut viewer = window_viewer(&fixture);
+    let (start, reversed) = cursor_cell(&viewer);
+    assert!(reversed, "a célula do cursor fica com as cores trocadas");
+    key(&mut viewer, Key::Right, Modifiers::default());
+    let (moved, reversed) = cursor_cell(&viewer);
+    assert_eq!(moved, (start.0 + 1, start.1));
+    assert!(reversed);
+}
+
+#[test]
+fn the_terminal_keeps_its_own_cursor() {
+    let fixture = Fixture::new();
+    let viewer = fixture.viewer(&fixture.project.path().join("README.md"), Mode::Minimal);
+    let (_, reversed) = cursor_cell(&viewer);
+    assert!(
+        !reversed,
+        "no terminal quem desenha o cursor é o próprio terminal"
+    );
+}
