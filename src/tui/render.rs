@@ -178,6 +178,13 @@ pub fn draw(viewer: &Viewer, frame: &mut Frame<'_>) {
     };
     if let Some(position) = cursor {
         frame.set_cursor_position(position);
+        // A janela não desenha o cursor do terminal: a célula dele vira um
+        // bloco com as cores trocadas.
+        if viewer.window
+            && let Some(cell) = frame.buffer_mut().cell_mut(position)
+        {
+            cell.modifier.insert(Modifier::REVERSED);
+        }
     }
 }
 

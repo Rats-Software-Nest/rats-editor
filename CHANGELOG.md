@@ -40,6 +40,9 @@
   abertos, recentes e do workspace; F1 (ou Ctrl+Shift+P) busca comandos;
   Ctrl+G vai para uma linha. O `rte-core` ganhou `ProjectFiles` e
   `Palette::results_with`/`accept_with` para a busca de arquivos do projeto.
+- Frente M, parte 3: a janela desenha o cursor de texto como um bloco com as
+  cores trocadas (antes, ele não aparecia). README, guia de uso, índice e
+  referência do CLI descrevem o estado atual.
 - Frente N, parte 5: configuração por servidor na seção `[lsp]`: programa
   (nome do `PATH` ou caminho absoluto), argumentos, extensões, `settings`
   (respostas a `workspace/configuration` e `didChangeConfiguration`) e

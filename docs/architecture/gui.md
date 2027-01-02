@@ -17,6 +17,8 @@ O que a janela muda:
 - a janela manda o texto de Alt+letra (para o AltGr funcionar); quando a
   letra é a mesma da tecla, ela não é digitada, então Alt+F abre a busca no
   projeto sem escrever um "f";
+- o `rats-wgpu` não desenha o cursor do terminal, então a célula do cursor
+  ganha as cores trocadas (`Modifier::REVERSED`): um bloco fixo, sem piscar;
 - cores em 24 bits sempre.
 
 ## Fonte e tamanho
@@ -77,7 +79,13 @@ TUI faz fora de um terminal.
 (Xvfb com a GPU emulada pela CPU), confere o título, digita com o Caps Lock,
 salva, sai e confere o arquivo. O CI roda esse script.
 
-## Próximas partes
+## Uso real (parte 3)
 
-Ajustes do uso real (parte 3), depois de testar na máquina do Beck com GPU e
-Wayland; e o `app_id` no `rats-wgpu`.
+O Beck abriu a janela na máquina dele (X11, placa NVIDIA) em 31/12/2026: título,
+fonte, cores e realce corretos. Faltava o cursor, desenhado nesta parte.
+
+O wgpu tenta o OpenGL além do Vulkan e a `libEGL` escreve avisos no terminal
+(`failed to create dri2 screen`). São inofensivos. O `rats-wgpu` cria a
+instância do wgpu com todos os backends, sem ler `WGPU_BACKEND`; escolher só o
+Vulkan precisa de uma opção nele. Ainda faltam o `app_id` no Wayland e emojis
+coloridos (limite do `ratatui-wgpu` 0.6).
